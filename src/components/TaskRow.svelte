@@ -4,7 +4,24 @@
   import type { TaskView } from '../lib/types';
   import Icon from './Icon.svelte';
 
-  let { task }: { task: TaskView } = $props();
+  let {
+    task,
+    ongrab,
+    onmove,
+  }: {
+    task: TaskView;
+    /** Début d'un glisser-déposer depuis la poignée. */
+    ongrab?: (event: PointerEvent) => void;
+    /** Déplacement au clavier (flèches ↑/↓ sur la poignée). */
+    onmove?: (direction: -1 | 1) => void;
+  } = $props();
+
+  function onGripKey(event: KeyboardEvent) {
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault();
+      onmove?.(event.key === 'ArrowUp' ? -1 : 1);
+    }
+  }
 
   const isCurrent = $derived(tracker.snap?.currentTaskId === task.id);
   const isLive = $derived(isCurrent && tracker.running);
@@ -49,7 +66,21 @@
   }
 </script>
 
-<li class="task" class:current={isCurrent} class:live={isLive} class:done={task.done}>
+<div class="task" class:current={isCurrent} class:live={isLive} class:done={task.done}>
+  {#if task.done}
+    <span></span>
+  {:else}
+    <button
+      class="grip"
+      aria-label="Déplacer la tâche (glisser, ou flèches haut et bas)"
+      title="Glisser pour déplacer"
+      onpointerdown={(event) => ongrab?.(event)}
+      onkeydown={onGripKey}
+    >
+      <Icon name="grip" size={14} />
+    </button>
+  {/if}
+
   <button
     class="check"
     aria-pressed={task.done}
@@ -102,15 +133,15 @@
   >
     {#if confirmingDelete}Supprimer ?{:else}<Icon name="close" size={13} />{/if}
   </button>
-</li>
+</div>
 
 <style>
   .task {
     display: grid;
-    grid-template-columns: 20px minmax(0, 1fr) auto 28px auto;
+    grid-template-columns: 16px 20px minmax(0, 1fr) auto 28px auto;
     align-items: center;
     gap: 10px;
-    padding: 7px 8px 7px 10px;
+    padding: 7px 8px 7px 4px;
     border-radius: 10px;
     background: var(--surface);
     border: 1px solid transparent;
@@ -122,6 +153,23 @@
 
   .task.live {
     border-color: var(--live);
+  }
+
+  .grip {
+    width: 16px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    border-radius: 4px;
+    color: var(--muted);
+    cursor: grab;
+    touch-action: none; /* le glisser ne fait pas défiler la liste */
+    opacity: 0.55;
+  }
+
+  .task:hover .grip,
+  .grip:focus-visible {
+    opacity: 1;
   }
 
   .check {

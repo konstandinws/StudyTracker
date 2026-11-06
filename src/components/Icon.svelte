@@ -1,5 +1,15 @@
 <script lang="ts">
-  type Name = 'play' | 'pause' | 'stop' | 'check' | 'shrink' | 'expand' | 'close' | 'sun' | 'moon';
+  type Name =
+    | 'play'
+    | 'pause'
+    | 'stop'
+    | 'check'
+    | 'shrink'
+    | 'expand'
+    | 'close'
+    | 'sun'
+    | 'moon'
+    | 'grip';
 
   let { name, size = 16 }: { name: Name; size?: number } = $props();
 </script>
@@ -42,5 +52,10 @@
     <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
   {:else if name === 'moon'}
     <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+  {:else if name === 'grip'}
+    {#each [6, 12, 18] as y (y)}
+      <circle cx="9" cy={y} r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="15" cy={y} r="1.6" fill="currentColor" stroke="none" />
+    {/each}
   {/if}
 </svg>

@@ -141,6 +141,17 @@ class Tracker {
   setDone = (id: number, done: boolean) => this.apply(api.setTaskDone(id, done));
   deleteTask = (id: number) => this.apply(api.deleteTask(id));
 
+  /** Nouvel ordre des tâches. Appliqué tout de suite à l'écran, puis enregistré. */
+  reorderTasks = (ids: number[]) => {
+    if (this.snap) {
+      const byId = new Map(this.snap.tasks.map((task) => [task.id, task]));
+      const moved = ids.map((id) => byId.get(id)).filter((task) => task !== undefined);
+      const others = this.snap.tasks.filter((task) => !ids.includes(task.id));
+      this.snap = { ...this.snap, tasks: [...moved, ...others] };
+    }
+    return this.apply(api.reorderTasks(ids));
+  };
+
   /** Bascule clair ↔ sombre (à partir du thème affiché). */
   toggleTheme = async () => {
     const next: ThemeMode = this.effectiveTheme === 'dark' ? 'light' : 'dark';

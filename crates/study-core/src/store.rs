@@ -129,6 +129,20 @@ impl Store {
         Ok(())
     }
 
+    /// Range les tâches dans l'ordre donné (les tâches absentes de la liste
+    /// gardent leur place relative, après celles-ci).
+    pub fn reorder_tasks(&mut self, ids: &[i64]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for (index, id) in ids.iter().enumerate() {
+            tx.execute(
+                "UPDATE tasks SET position = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+                params![index as i64 + 1, id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Coche ou décoche une tâche. Terminer la tâche en cours l'arrête,
     /// sans passer à la suivante : le chrono principal continue.
     pub fn set_task_done(&mut self, id: i64, done: bool, now: Millis) -> Result<()> {
@@ -230,7 +244,7 @@ impl Store {
              LEFT JOIN segments s ON s.task_id = t.id AND s.ended_at IS NOT NULL
              WHERE t.deleted_at IS NULL
              GROUP BY t.id
-             ORDER BY t.done, t.done_at, t.position",
+             ORDER BY t.done, t.done_at, t.position, t.id",
         )?;
         let tasks = stmt
             .query_map([], |row| {
@@ -441,6 +455,22 @@ mod tests {
         s.set_task_done(a, true, MIN).unwrap();
         let ids: Vec<i64> = snap(&s, MIN).tasks.iter().map(|t| t.id).collect();
         assert_eq!(ids, vec![b, a]);
+    }
+
+    #[test]
+    fn tasks_can_be_reordered() {
+        let mut s = store();
+        let a = s.add_task("A", 0).unwrap();
+        let b = s.add_task("B", 0).unwrap();
+        let c = s.add_task("C", 0).unwrap();
+        let ids = |s: &Store| snap(s, 0).tasks.iter().map(|t| t.id).collect::<Vec<_>>();
+
+        s.reorder_tasks(&[c, a, b]).unwrap();
+        assert_eq!(ids(&s), vec![c, a, b]);
+
+        // Une nouvelle tâche arrive à la fin, sans casser l'ordre choisi
+        let d = s.add_task("D", 0).unwrap();
+        assert_eq!(ids(&s), vec![c, a, b, d]);
     }
 
     #[test]

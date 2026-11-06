@@ -15,6 +15,8 @@ export const api = {
   renameTask: (id: number, title: string) => invoke<Snapshot>('rename_task', { id, title }),
   setTaskDone: (id: number, done: boolean) => invoke<Snapshot>('set_task_done', { id, done }),
   deleteTask: (id: number) => invoke<Snapshot>('delete_task', { id }),
+  /** Range les tâches dans cet ordre. */
+  reorderTasks: (ids: number[]) => invoke<Snapshot>('reorder_tasks', { ids }),
 
   setMiniMode: (on: boolean) => invoke<void>('set_mini_mode', { on }),
   getMiniMode: () => invoke<boolean>('get_mini_mode'),

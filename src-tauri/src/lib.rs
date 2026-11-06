@@ -88,6 +88,12 @@ fn set_task_done(
     mutate(&app, &state, |store, now| store.set_task_done(id, done, now))
 }
 
+/// Range les tâches dans l'ordre donné (glisser-déposer).
+#[tauri::command]
+fn reorder_tasks(app: AppHandle, state: State<'_, AppState>, ids: Vec<i64>) -> CmdResult<Snapshot> {
+    mutate(&app, &state, |store, _| store.reorder_tasks(&ids))
+}
+
 #[tauri::command]
 fn delete_task(app: AppHandle, state: State<'_, AppState>, id: i64) -> CmdResult<Snapshot> {
     mutate(&app, &state, |store, now| store.delete_task(id, now))
@@ -195,6 +201,7 @@ pub fn run() {
             add_task,
             rename_task,
             set_task_done,
+            reorder_tasks,
             delete_task,
             get_history,
             get_history_years,

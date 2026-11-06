@@ -1,10 +1,116 @@
 <script lang="ts">
+  import { tick } from 'svelte';
+  import { flip } from 'svelte/animate';
   import { tracker } from '../lib/tracker.svelte';
   import { formatClock, formatDay } from '../lib/format';
+  import type { TaskView } from '../lib/types';
   import Icon from './Icon.svelte';
   import TaskRow from './TaskRow.svelte';
 
   let newTitle = $state('');
+
+  // ---------- Glisser-déposer des tâches ----------
+  // La tâche saisie suit la souris ; dès qu'elle passe la moitié d'une voisine,
+  // l'ordre change et les autres glissent à leur nouvelle place.
+  // Les tâches terminées restent en bas et ne se déplacent pas.
+
+  const EDGE_PX = 28; // près du bord de la liste : défilement automatique
+  const SCROLL_STEP_PX = 8;
+
+  let listEl = $state<HTMLElement>();
+  let dragId = $state<number | null>(null);
+  let dragOrder = $state<number[] | null>(null); // ordre provisoire pendant le glisser
+  let dragOffset = $state(0); // décalage vertical de la tâche saisie
+  let grabDelta = 0; // où la tâche a été saisie, depuis son bord haut
+  let startOrder: number[] = [];
+
+  const tasks = $derived(tracker.snap?.tasks ?? []);
+  const activeIds = $derived(tasks.filter((task) => !task.done).map((task) => task.id));
+
+  const shownTasks = $derived.by((): TaskView[] => {
+    if (!dragOrder) return tasks;
+    const byId = new Map(tasks.map((task) => [task.id, task]));
+    const moved = dragOrder.map((id) => byId.get(id)).filter((task) => task !== undefined);
+    return [...moved, ...tasks.filter((task) => !dragOrder!.includes(task.id))];
+  });
+
+  function itemOf(id: number) {
+    return listEl?.querySelector<HTMLElement>(`[data-id="${id}"]`) ?? null;
+  }
+
+  /** Position du pointeur dans le contenu de la liste (défilement compris). */
+  function pointerY(event: PointerEvent): number {
+    if (!listEl) return 0;
+    return event.clientY - listEl.getBoundingClientRect().top + listEl.scrollTop;
+  }
+
+  function grab(id: number, event: PointerEvent) {
+    if (event.button !== 0 || !listEl) return;
+    const item = itemOf(id);
+    if (!item) return;
+    event.preventDefault();
+    startOrder = [...activeIds];
+    dragOrder = [...activeIds];
+    dragId = id;
+    dragOffset = 0;
+    grabDelta = pointerY(event) - item.offsetTop;
+    document.body.classList.add('dragging');
+    window.addEventListener('pointermove', onDragMove);
+    window.addEventListener('pointerup', onDragEnd);
+    window.addEventListener('pointercancel', onDragEnd);
+  }
+
+  async function onDragMove(event: PointerEvent) {
+    if (dragId === null || !dragOrder || !listEl) return;
+    const item = itemOf(dragId);
+    if (!item) return;
+
+    // Défilement automatique près des bords
+    const box = listEl.getBoundingClientRect();
+    if (event.clientY < box.top + EDGE_PX) listEl.scrollTop -= SCROLL_STEP_PX;
+    else if (event.clientY > box.bottom - EDGE_PX) listEl.scrollTop += SCROLL_STEP_PX;
+
+    // Nouvelle place : nombre de voisines dont le milieu est au-dessus du milieu de la tâche saisie.
+    // offsetTop ignore les animations en cours, ce qui évite les sauts.
+    const top = pointerY(event) - grabDelta;
+    const middle = top + item.offsetHeight / 2;
+    const others = dragOrder.filter((id) => id !== dragId);
+    let index = 0;
+    for (const id of others) {
+      const other = itemOf(id);
+      if (other && other.offsetTop + other.offsetHeight / 2 < middle) index++;
+    }
+    if (index !== dragOrder.indexOf(dragId)) {
+      others.splice(index, 0, dragId);
+      dragOrder = others;
+      await tick();
+    }
+    dragOffset = top - item.offsetTop;
+  }
+
+  function onDragEnd() {
+    window.removeEventListener('pointermove', onDragMove);
+    window.removeEventListener('pointerup', onDragEnd);
+    window.removeEventListener('pointercancel', onDragEnd);
+    document.body.classList.remove('dragging');
+    const finalOrder = dragOrder;
+    if (finalOrder && finalOrder.join(',') !== startOrder.join(',')) {
+      tracker.reorderTasks(finalOrder);
+    }
+    dragId = null;
+    dragOrder = null;
+    dragOffset = 0;
+  }
+
+  /** Flèches ↑/↓ sur la poignée : monte ou descend la tâche d'un cran. */
+  function moveBy(id: number, direction: -1 | 1) {
+    const ids = [...activeIds];
+    const from = ids.indexOf(id);
+    const to = from + direction;
+    if (from < 0 || to < 0 || to >= ids.length) return;
+    [ids[from], ids[to]] = [ids[to], ids[from]];
+    tracker.reorderTasks(ids);
+  }
 
   const current = $derived(tracker.currentTask);
   const hasTime = $derived(tracker.mainMs > 0);
@@ -48,10 +154,22 @@
 
   <section class="tasks" aria-label="Tâches">
     <h2 class="label">Tâches</h2>
-    {#if tracker.snap && tracker.snap.tasks.length > 0}
-      <ul>
-        {#each tracker.snap.tasks as task (task.id)}
-          <TaskRow {task} />
+    {#if tasks.length > 0}
+      <ul bind:this={listEl}>
+        {#each shownTasks as task (task.id)}
+          <li
+            class="item"
+            class:dragged={dragId === task.id}
+            data-id={task.id}
+            style:transform={dragId === task.id ? `translateY(${dragOffset}px)` : null}
+            animate:flip={{ duration: dragId === task.id ? 0 : 160 }}
+          >
+            <TaskRow
+              {task}
+              ongrab={(event) => grab(task.id, event)}
+              onmove={(direction) => moveBy(task.id, direction)}
+            />
+          </li>
         {/each}
       </ul>
     {:else}
@@ -194,6 +312,8 @@
   }
 
   .tasks ul {
+    /* position: relative → offsetTop des tâches mesuré depuis la liste */
+    position: relative;
     list-style: none;
     margin: 0;
     padding: 0 2px 0 0;
@@ -202,6 +322,24 @@
     gap: 6px;
     overflow-y: auto;
     min-height: 0;
+  }
+
+  .item {
+    /* au lâcher, la tâche glisse jusqu'à sa place */
+    transition: transform 0.15s ease;
+  }
+
+  .item.dragged {
+    position: relative;
+    z-index: 2;
+    transition: none;
+    filter: drop-shadow(0 8px 16px var(--shadow));
+  }
+
+  /* pendant un glisser : curseur « main fermée » partout, pas de sélection de texte */
+  :global(body.dragging),
+  :global(body.dragging *) {
+    cursor: grabbing !important;
   }
 
   .add input {
