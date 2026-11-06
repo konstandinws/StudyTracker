@@ -1,7 +1,9 @@
 <script lang="ts">
-  // Texte sur une ligne. S'il est trop long pour la place disponible,
-  // il défile en boucle, à vitesse constante quelle que soit sa longueur.
-  let { text }: { text: string } = $props();
+  // Texte sur une ligne. S'il est trop long pour la place disponible :
+  // - mode "auto"  : il défile en boucle tout le temps ;
+  // - mode "hover" : il est coupé (fondu à droite) et ne défile qu'au survol.
+  // La vitesse est constante, quelle que soit la longueur du texte.
+  let { text, mode = 'auto' }: { text: string; mode?: 'auto' | 'hover' } = $props();
 
   const GAP_PX = 36; // espace entre la fin du texte et sa répétition
   const SPEED_PX_PER_S = 32;
@@ -28,7 +30,12 @@
   });
 </script>
 
-<span class="marquee" class:overflowing bind:this={box} title={text}>
+<span
+  class="marquee"
+  class:overflowing
+  class:hover-only={mode === 'hover'}
+  bind:this={box}
+>
   <span
     class="track"
     style:--distance="{distance}px"
@@ -49,9 +56,13 @@
     white-space: nowrap;
   }
 
-  /* Bords en fondu quand le texte défile */
+  /* Texte coupé : fondu sur les bords (à droite seulement tant qu'il est immobile) */
   .marquee.overflowing {
     mask-image: linear-gradient(90deg, transparent 0, #000 6px, #000 calc(100% - 14px), transparent);
+  }
+
+  .marquee.overflowing.hover-only:not(:hover) {
+    mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent);
   }
 
   .track {
@@ -63,7 +74,8 @@
     display: inline-block;
   }
 
-  .overflowing .track {
+  .overflowing:not(.hover-only) .track,
+  .overflowing.hover-only:hover .track {
     animation: scroll var(--duration) linear infinite;
   }
 

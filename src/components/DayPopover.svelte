@@ -3,6 +3,7 @@
   import { formatHm, formatLongDay } from '../lib/format';
   import type { DayDetail } from '../lib/types';
   import Icon from './Icon.svelte';
+  import Marquee from './Marquee.svelte';
 
   let {
     detail,
@@ -52,7 +53,7 @@
     <ul>
       {#each detail.tasks as task, index (index)}
         <li>
-          <span class="title" title={task.title}>{task.title}</span>
+          <span class="title"><Marquee text={task.title} mode="hover" /></span>
           <span class="time">{formatHm(task.ms)}</span>
         </li>
       {/each}
@@ -65,6 +66,8 @@
     position: absolute;
     z-index: 10;
     display: grid;
+    /* largeur fixe : les noms longs sont coupés, jamais de débordement */
+    grid-template-columns: minmax(0, 1fr);
     gap: 8px;
     padding: 12px 14px 14px;
     border-radius: var(--radius);
@@ -125,12 +128,12 @@
     padding: 8px 0 0;
     border-top: 1px solid var(--line);
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 6px;
-    max-height: 220px;
-    overflow-y: auto;
   }
 
   li {
+    min-width: 0;
     display: flex;
     align-items: baseline;
     gap: 12px;
@@ -140,9 +143,6 @@
   .title {
     flex: 1;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .time {

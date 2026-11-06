@@ -105,19 +105,20 @@
 </script>
 
 <div class="root" bind:this={root}>
-  <div
-    class="scroll"
-    bind:this={scroller}
-    onscroll={() => {
-      tip = null;
-      onscroll?.();
-    }}
-  >
-    <div class="heatmap">
-      <div class="weekdays" aria-hidden="true">
-        <span>lun.</span><span></span><span>mer.</span><span></span><span>ven.</span><span></span><span></span>
-      </div>
-      <div>
+  <div class="frame">
+    <!-- Les jours restent fixes à gauche pendant que les semaines défilent -->
+    <div class="weekdays" aria-hidden="true">
+      <span>lun.</span><span></span><span>mer.</span><span></span><span>ven.</span><span></span><span></span>
+    </div>
+    <div
+      class="scroll"
+      bind:this={scroller}
+      onscroll={() => {
+        tip = null;
+        onscroll?.();
+      }}
+    >
+      <div class="weeks">
         <div class="months" aria-hidden="true">
           {#each monthLabels as label (label.column)}
             <span style:grid-column={label.column}>{label.text}</span>
@@ -162,18 +163,29 @@
   .root {
     position: relative;
     display: grid;
+    /* la grille ne doit jamais élargir la carte : elle défile à l'intérieur */
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
 
-  .scroll {
-    overflow-x: auto;
-    padding-bottom: 6px;
-  }
-
-  .heatmap {
+  .frame {
     display: flex;
     gap: 6px;
+    min-width: 0;
+  }
+
+  .scroll {
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    padding-bottom: 6px;
+    scrollbar-width: thin;
+  }
+
+  .weeks {
     width: max-content;
+    /* place pour le contour de la case survolée / d'aujourd'hui */
+    padding: 0 3px 0 2px;
   }
 
   .weekdays {

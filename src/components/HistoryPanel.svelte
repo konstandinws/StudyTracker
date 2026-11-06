@@ -9,6 +9,9 @@
   let container = $state<HTMLElement>();
   let selected = $state<{ detail: DayDetail; x: number; y: number; below: boolean } | null>(null);
 
+  /** L'historique (aujourd'hui compris) se rafraîchit toutes les heures. */
+  const REFRESH_EVERY_MS = 60 * 60 * 1000;
+
   // Charge l'historique à l'ouverture de l'onglet, et à chaque changement de jour.
   const dayStart = $derived(tracker.snap?.dayStart);
   $effect(() => {
@@ -16,14 +19,17 @@
     tracker.loadHistory();
   });
 
+  // …puis toutes les heures tant que l'onglet est ouvert.
+  $effect(() => {
+    const timer = setInterval(() => tracker.loadHistory(), REFRESH_EVERY_MS);
+    return () => clearInterval(timer);
+  });
+
   const today = $derived(dayKey(new Date(tracker.now)));
-  // Aujourd'hui compte en direct, arrondi à la minute (évite de tout redessiner 4 fois par seconde).
-  const todayMinutes = $derived(Math.floor(tracker.mainMs / 60_000));
 
   const values = $derived.by(() => {
     const map = new Map<string, number>();
     for (const day of tracker.history) map.set(day.day, day.totalMs);
-    map.set(today, todayMinutes * 60_000);
     return map;
   });
 
