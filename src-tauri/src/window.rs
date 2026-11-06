@@ -1,24 +1,28 @@
-//! Mode mini : la même fenêtre devient un petit rectangle sans bordure,
-//! toujours au premier plan. On retient sa taille et sa position d'avant
-//! pour la restaurer à l'identique.
+//! Taille de la fenêtre et mode mini.
+//!
+//! La grande fenêtre a une taille fixe (non redimensionnable). Le mode mini
+//! la transforme en petit rectangle sans bordure, toujours au premier plan ;
+//! en sortant du mode mini, elle reprend sa taille fixe et sa position d'avant.
 
 use std::sync::Mutex;
 
-use tauri::{LogicalSize, PhysicalPosition, PhysicalSize, State, WebviewWindow};
+use tauri::{LogicalSize, PhysicalPosition, State, WebviewWindow};
 
+/// Taille de la grande fenêtre (identique à tauri.conf.json).
+/// Assez large pour que le total et le choix 3 / 6 / 12 mois tiennent sur une ligne.
+const FULL_SIZE: LogicalSize<f64> = LogicalSize {
+    width: 560.0,
+    height: 680.0,
+};
 const MINI_SIZE: LogicalSize<f64> = LogicalSize {
     width: 250.0,
     height: 90.0,
 };
-const FULL_MIN_SIZE: LogicalSize<f64> = LogicalSize {
-    width: 360.0,
-    height: 420.0,
-};
 
 #[derive(Default)]
 pub struct MiniState {
-    /// Taille et position de la grande fenêtre, tant que le mode mini est actif.
-    saved: Mutex<Option<(PhysicalSize<u32>, PhysicalPosition<i32>)>>,
+    /// Position de la grande fenêtre, tant que le mode mini est actif.
+    saved: Mutex<Option<PhysicalPosition<i32>>>,
 }
 
 #[tauri::command]
@@ -39,22 +43,18 @@ fn apply(window: &WebviewWindow, mini: &MiniState, on: bool) -> tauri::Result<()
     let mut saved = mini.saved.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if on {
         if saved.is_none() {
-            *saved = Some((window.inner_size()?, window.outer_position()?));
+            *saved = Some(window.outer_position()?);
         }
-        window.set_min_size(None::<LogicalSize<f64>>)?;
-        window.set_resizable(false)?;
         window.set_decorations(false)?;
         window.set_always_on_top(true)?;
         window.set_size(MINI_SIZE)?;
     } else {
         window.set_always_on_top(false)?;
         window.set_decorations(true)?;
-        window.set_resizable(true)?;
-        if let Some((size, position)) = saved.take() {
-            window.set_size(size)?;
+        window.set_size(FULL_SIZE)?;
+        if let Some(position) = saved.take() {
             window.set_position(position)?;
         }
-        window.set_min_size(Some(FULL_MIN_SIZE))?;
     }
     Ok(())
 }
