@@ -1,11 +1,11 @@
 // État de l'interface. La vérité est dans Rust : ici on garde le dernier
 // état reçu et une horloge locale qui fait avancer l'affichage.
 import { api } from './api';
+import { dayKey } from './format';
+import { loadPeriod, periodBounds, savePeriod, type HistoryPeriod } from './period';
 import type { DayTotal, Snapshot, TaskView, ThemeMode } from './types';
 
 const TICK_MS = 250;
-/** 53 semaines, comme GitHub. */
-export const HISTORY_DAYS = 53 * 7;
 
 function message(error: unknown): string {
   return typeof error === 'string' ? error : error instanceof Error ? error.message : String(error);
@@ -19,8 +19,13 @@ class Tracker {
 
   /** Onglet affiché dans la grande fenêtre. */
   view = $state<'timer' | 'history'>('timer');
-  /** Totaux des jours passés (et d'aujourd'hui au moment du chargement). */
+  /** Période affichée dans l'historique (3, 6, 12 mois ou une année). */
+  historyPeriod = $state<HistoryPeriod>(loadPeriod());
+  /** Totaux des jours de la période (aujourd'hui tel qu'au dernier chargement). */
   history = $state<DayTotal[]>([]);
+  /** Années qui contiennent de l'étude, de la plus récente à la plus ancienne. */
+  historyYears = $state<number[]>([new Date().getFullYear()]);
+  private historyRequest = 0;
 
   /** Thème choisi ("system" tant que l'utilisateur n'a rien choisi). */
   theme = $state<ThemeMode>('system');
@@ -109,11 +114,23 @@ class Tracker {
   }
 
   loadHistory = async () => {
+    const { from, to } = periodBounds(this.historyPeriod, dayKey(new Date()));
+    // Si l'utilisateur change de période pendant le chargement, seule la dernière demande compte.
+    const request = ++this.historyRequest;
     try {
-      this.history = await api.getHistory(HISTORY_DAYS);
+      const [days, years] = await Promise.all([api.getHistory(from, to), api.getHistoryYears()]);
+      if (request !== this.historyRequest) return;
+      this.history = days;
+      this.historyYears = years;
     } catch (error) {
       this.error = message(error);
     }
+  };
+
+  setHistoryPeriod = (period: HistoryPeriod) => {
+    this.historyPeriod = period;
+    savePeriod(period);
+    this.loadHistory();
   };
 
   toggleMain = () => this.apply(this.running ? api.pauseMain() : api.startMain());

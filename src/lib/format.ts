@@ -8,10 +8,12 @@ export function formatClock(ms: number): string {
   return `${pad(hours)}:${pad(minutes)}:${pad(total % 60)}`;
 }
 
-/** 20 040 000 ms → "5h34" */
+/** 1 heure ou plus → "1h24", "5h04" ; moins d'une heure → "20m", "34m". */
 export function formatHm(ms: number): string {
   const totalMinutes = Math.max(0, Math.floor(ms / 60_000));
-  return `${Math.floor(totalMinutes / 60)}h${pad(totalMinutes % 60)}`;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return hours > 0 ? `${hours}h${pad(minutes)}` : `${minutes}m`;
 }
 
 const dayFormat = new Intl.DateTimeFormat('fr-FR', {

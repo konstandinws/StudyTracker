@@ -4,7 +4,9 @@
 //! total et le temps de chaque tâche, avec le nom de la tâche à ce moment-là.
 //! Le jour en cours n'est jamais figé : il est recalculé en direct.
 
-use chrono::{Days, Local, TimeZone};
+use std::collections::BTreeSet;
+
+use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::{Error, Result};
@@ -27,10 +29,17 @@ impl Store {
         self.commit_pending_days_in(now, &Local)
     }
 
-    /// Totaux des `days` derniers jours (aujourd'hui compris, en direct).
-    /// Les jours sans étude sont omis. Appeler [`Store::commit_pending_days`] avant.
-    pub fn history(&self, now: Millis, days: u32) -> Result<Vec<DayTotal>> {
-        self.history_in(now, days, &Local)
+    /// Totaux des jours entre `from` et `to` inclus ("2026-08-07", "2026-11-06").
+    /// Aujourd'hui est calculé en direct. Les jours sans étude sont omis.
+    /// Appeler [`Store::commit_pending_days`] avant.
+    pub fn history(&self, now: Millis, from: &str, to: &str) -> Result<Vec<DayTotal>> {
+        self.history_in(now, from, to, &Local)
+    }
+
+    /// Années qui contiennent de l'étude, de la plus récente à la plus ancienne.
+    /// L'année en cours est toujours présente.
+    pub fn history_years(&self, now: Millis) -> Result<Vec<i32>> {
+        self.history_years_in(now, &Local)
     }
 
     /// Résumé d'un jour ("2026-11-06").
@@ -86,21 +95,22 @@ impl Store {
     pub fn history_in<Tz: TimeZone>(
         &self,
         now: Millis,
-        days: u32,
+        from: &str,
+        to: &str,
         tz: &Tz,
     ) -> Result<Vec<DayTotal>> {
+        let from = parse_day(from)?;
+        let to = parse_day(to)?;
         let today = date_in(now, tz);
-        let from = today
-            .checked_sub_days(Days::new(u64::from(days.saturating_sub(1))))
-            .unwrap_or(today);
 
+        // Jours figés de la période (aujourd'hui n'est jamais figé)
         let mut stmt = self.conn.prepare(
             "SELECT day, total_ms FROM day_commits
-             WHERE day >= ?1 AND day < ?2 AND total_ms > 0
+             WHERE day >= ?1 AND day <= ?2 AND day < ?3 AND total_ms > 0
              ORDER BY day",
         )?;
         let mut totals = stmt
-            .query_map(params![day_key(from), day_key(today)], |row| {
+            .query_map(params![day_key(from), day_key(to), day_key(today)], |row| {
                 Ok(DayTotal {
                     day: row.get(0)?,
                     total_ms: row.get(1)?,
@@ -108,18 +118,32 @@ impl Store {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
-        let live = compute_day(&self.conn, date_bounds_in(today, tz), now)?;
-        if live.total_ms > 0 {
-            totals.push(DayTotal {
-                day: day_key(today),
-                total_ms: live.total_ms,
-            });
+        // Aujourd'hui, en direct, s'il fait partie de la période
+        if from <= today && today <= to {
+            let live = compute_day(&self.conn, date_bounds_in(today, tz), now)?;
+            if live.total_ms > 0 {
+                totals.push(DayTotal {
+                    day: day_key(today),
+                    total_ms: live.total_ms,
+                });
+            }
         }
         Ok(totals)
     }
 
+    pub fn history_years_in<Tz: TimeZone>(&self, now: Millis, tz: &Tz) -> Result<Vec<i32>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT CAST(substr(day, 1, 4) AS INTEGER) FROM day_commits WHERE total_ms > 0",
+        )?;
+        let mut years = stmt
+            .query_map([], |row| row.get::<_, i32>(0))?
+            .collect::<rusqlite::Result<BTreeSet<_>>>()?;
+        years.insert(date_in(now, tz).year());
+        Ok(years.into_iter().rev().collect())
+    }
+
     pub fn day_detail_in<Tz: TimeZone>(&self, key: &str, now: Millis, tz: &Tz) -> Result<DayDetail> {
-        let date = parse_day_key(key).ok_or_else(|| Error::InvalidDay(key.to_string()))?;
+        let date = parse_day(key)?;
         let key = day_key(date);
 
         let committed: Option<Millis> = self
@@ -165,6 +189,10 @@ impl Store {
             tasks,
         })
     }
+}
+
+fn parse_day(key: &str) -> Result<NaiveDate> {
+    parse_day_key(key).ok_or_else(|| Error::InvalidDay(key.to_string()))
 }
 
 /// Temps passé entre `start` et `end` (exclue), découpé par tâche.
@@ -288,7 +316,7 @@ mod tests {
 
         let now = at(3, 9, 45);
         s.commit_pending_days_in(now, &Utc).unwrap();
-        let history = s.history_in(now, 365, &Utc).unwrap();
+        let history = s.history_in(now, "2026-08-04", "2026-11-03", &Utc).unwrap();
         assert_eq!(
             history,
             vec![
@@ -300,14 +328,36 @@ mod tests {
     }
 
     #[test]
-    fn history_respects_the_number_of_days() {
+    fn history_respects_the_period() {
         let mut s = store();
         s.start_main(at(1, 10, 0)).unwrap();
         s.pause_main(at(1, 11, 0)).unwrap();
-        s.commit_pending_days_in(at(10, 9, 0), &Utc).unwrap();
-        // Les 7 derniers jours (4 → 10 nov.) ne contiennent pas le 1er
-        assert!(s.history_in(at(10, 9, 0), 7, &Utc).unwrap().is_empty());
-        assert_eq!(s.history_in(at(10, 9, 0), 10, &Utc).unwrap().len(), 1);
+        s.start_main(at(10, 8, 0)).unwrap(); // aujourd'hui, en cours
+        let now = at(10, 9, 0);
+        s.commit_pending_days_in(now, &Utc).unwrap();
+
+        // Du 4 au 10 novembre : pas le 1er, mais aujourd'hui (le 10)
+        let week = s.history_in(now, "2026-11-04", "2026-11-10", &Utc).unwrap();
+        assert_eq!(week, vec![DayTotal { day: "2026-11-10".into(), total_ms: HOUR }]);
+        // Une période passée ne contient pas aujourd'hui
+        let past = s.history_in(now, "2026-11-01", "2026-11-09", &Utc).unwrap();
+        assert_eq!(past, vec![DayTotal { day: "2026-11-01".into(), total_ms: HOUR }]);
+        assert!(matches!(
+            s.history_in(now, "hier", "2026-11-10", &Utc),
+            Err(Error::InvalidDay(_))
+        ));
+    }
+
+    #[test]
+    fn years_with_study_are_listed_newest_first() {
+        let mut s = store();
+        assert_eq!(s.history_years_in(at(6, 12, 0), &Utc).unwrap(), vec![2026]);
+
+        let dec_2025 = Utc.with_ymd_and_hms(2025, 12, 30, 10, 0, 0).unwrap().timestamp_millis();
+        s.start_main(dec_2025).unwrap();
+        s.pause_main(dec_2025 + HOUR).unwrap();
+        s.commit_pending_days_in(at(6, 12, 0), &Utc).unwrap();
+        assert_eq!(s.history_years_in(at(6, 12, 0), &Utc).unwrap(), vec![2026, 2025]);
     }
 
     #[test]

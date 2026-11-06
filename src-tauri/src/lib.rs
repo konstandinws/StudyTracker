@@ -93,13 +93,20 @@ fn delete_task(app: AppHandle, state: State<'_, AppState>, id: i64) -> CmdResult
     mutate(&app, &state, |store, now| store.delete_task(id, now))
 }
 
-/// Totaux des `days` derniers jours, pour la heatmap.
+/// Totaux des jours entre `from` et `to` inclus ("2026-08-07"), pour la heatmap.
 #[tauri::command]
-fn get_history(state: State<'_, AppState>, days: u32) -> CmdResult<Vec<DayTotal>> {
+fn get_history(state: State<'_, AppState>, from: String, to: String) -> CmdResult<Vec<DayTotal>> {
     let mut store = state.store.lock().map_err(|e| e.to_string())?;
     let now = now_ms();
     store.commit_pending_days(now).map_err(|e| e.to_string())?;
-    store.history(now, days).map_err(|e| e.to_string())
+    store.history(now, &from, &to).map_err(|e| e.to_string())
+}
+
+/// Années qui contiennent de l'étude (l'année en cours toujours comprise).
+#[tauri::command]
+fn get_history_years(state: State<'_, AppState>) -> CmdResult<Vec<i32>> {
+    let store = state.store.lock().map_err(|e| e.to_string())?;
+    store.history_years(now_ms()).map_err(|e| e.to_string())
 }
 
 /// Résumé d'un jour ("2026-11-06") : total et temps par tâche.
@@ -190,6 +197,7 @@ pub fn run() {
             set_task_done,
             delete_task,
             get_history,
+            get_history_years,
             get_day_detail,
             get_settings,
             set_theme,

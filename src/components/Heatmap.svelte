@@ -1,13 +1,14 @@
 <script lang="ts">
   // Grille façon GitHub : une colonne par semaine (lundi → dimanche),
-  // 53 semaines, la dernière contient aujourd'hui.
+  // du jour `from` au jour `to`.
   // Couleur : dégradé entre le jour le plus léger (vert clair) et le record (vert foncé).
-  import { onMount } from 'svelte';
   import { dateFromKey, dayKey, formatHm, formatShortDay } from '../lib/format';
 
   let {
     values,
     today,
+    from,
+    to,
     onselect,
     onscroll,
   }: {
@@ -15,11 +16,13 @@
     values: Map<string, number>;
     /** Jour d'aujourd'hui ("2026-11-06"). */
     today: string;
+    /** Premier et dernier jour affichés, inclus. */
+    from: string;
+    to: string;
     onselect: (day: string, cell: HTMLElement) => void;
     onscroll?: () => void;
   } = $props();
 
-  const WEEKS = 53;
   const MIN_MS = 60_000; // en dessous d'une minute, le jour compte comme vide
   const MONTHS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 
@@ -27,21 +30,29 @@
   let scroller = $state<HTMLElement>();
   let tip = $state<{ text: string; x: number; y: number } | null>(null);
 
+  /** Cases de la grille, depuis le lundi de la semaine de `from` ; les jours
+   *  avant `from` gardent leur place mais ne sont pas affichés. */
   const days = $derived.by(() => {
-    const end = dateFromKey(today);
-    const weekday = (end.getDay() + 6) % 7; // lundi = 0
-    const start = new Date(end);
-    start.setDate(end.getDate() - weekday - (WEEKS - 1) * 7);
-    const list: string[] = [];
-    for (const d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) list.push(dayKey(d));
+    const start = dateFromKey(from);
+    const end = dateFromKey(to);
+    const gridStart = new Date(start);
+    gridStart.setDate(start.getDate() - ((start.getDay() + 6) % 7)); // lundi = 0
+    const list: { key: string; shown: boolean }[] = [];
+    for (const d = new Date(gridStart); d <= end; d.setDate(d.getDate() + 1)) {
+      const key = dayKey(d);
+      list.push({ key, shown: key >= from });
+    }
     return list;
   });
+
+  const weeks = $derived(Math.ceil(days.length / 7));
 
   /** Jour le plus léger et record parmi les jours affichés. */
   const scale = $derived.by(() => {
     let min = Infinity;
     let max = 0;
-    for (const key of days) {
+    for (const { key, shown } of days) {
+      if (!shown) continue;
       const ms = values.get(key) ?? 0;
       if (ms < MIN_MS) continue;
       min = Math.min(min, ms);
@@ -62,8 +73,11 @@
     const labels: { column: number; text: string }[] = [];
     let lastMonth = -1;
     let lastColumn = -10;
-    for (let week = 0; week * 7 < days.length; week++) {
-      const date = dateFromKey(days[week * 7]);
+    for (let week = 0; week < weeks; week++) {
+      // premier jour affiché de la colonne
+      const first = days.slice(week * 7, week * 7 + 7).find((day) => day.shown);
+      if (!first) continue;
+      const date = dateFromKey(first.key);
       const month = date.getMonth();
       if (month === lastMonth) continue;
       lastMonth = month;
@@ -98,8 +112,9 @@
     onselect(key, cell);
   }
 
-  // Au départ, on montre les semaines les plus récentes.
-  onMount(() => {
+  // À l'ouverture et à chaque changement de période, on montre la fin (le plus récent).
+  $effect(() => {
+    void days;
     if (scroller) scroller.scrollLeft = scroller.scrollWidth;
   });
 </script>
@@ -119,14 +134,21 @@
       }}
     >
       <div class="weeks">
-        <div class="months" aria-hidden="true">
+        <div
+          class="months"
+          aria-hidden="true"
+          style:grid-template-columns="repeat({weeks}, 11px)"
+        >
           {#each monthLabels as label (label.column)}
             <span style:grid-column={label.column}>{label.text}</span>
           {/each}
         </div>
         <div class="grid">
-          {#each days as key (key)}
+          {#each days as { key, shown } (key)}
             {@const lvl = level(values.get(key) ?? 0)}
+            {#if !shown}
+              <span class="cell outside"></span>
+            {:else}
             <button
               class="cell"
               class:empty={lvl === null}
@@ -138,6 +160,7 @@
               onmouseenter={(event) => showTip(key, event.currentTarget)}
               onmouseleave={() => (tip = null)}
             ></button>
+            {/if}
           {/each}
         </div>
       </div>
@@ -199,7 +222,6 @@
 
   .months {
     display: grid;
-    grid-template-columns: repeat(53, 11px);
     gap: 3px;
     height: 15px;
     margin-bottom: 3px;
@@ -230,6 +252,11 @@
   .cell.empty,
   .swatch.empty {
     background: var(--heat-0);
+  }
+
+  /* Jours avant le début de la période : la place reste, la case est invisible */
+  .cell.outside {
+    visibility: hidden;
   }
 
   .cell.today {

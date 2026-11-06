@@ -19,7 +19,9 @@ export const api = {
   setMiniMode: (on: boolean) => invoke<void>('set_mini_mode', { on }),
   getMiniMode: () => invoke<boolean>('get_mini_mode'),
 
-  getHistory: (days: number) => invoke<DayTotal[]>('get_history', { days }),
+  /** Totaux des jours entre `from` et `to` inclus ("2026-08-07"). */
+  getHistory: (from: string, to: string) => invoke<DayTotal[]>('get_history', { from, to }),
+  getHistoryYears: () => invoke<number[]>('get_history_years'),
   getDayDetail: (day: string) => invoke<DayDetail>('get_day_detail', { day }),
 
   getSettings: () => invoke<Settings>('get_settings'),
