@@ -27,7 +27,7 @@ struct OpenSegment {
 /// Accès aux données. Toutes les opérations prennent l'heure `now`
 /// en paramètre, ce qui rend la logique testable sans attendre.
 pub struct Store {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 impl Store {
@@ -119,9 +119,10 @@ impl Store {
 
     pub fn rename_task(&mut self, id: i64, title: &str) -> Result<()> {
         let title = clean_title(title)?;
-        let changed = self
-            .conn
-            .execute("UPDATE tasks SET title = ?1 WHERE id = ?2", params![title, id])?;
+        let changed = self.conn.execute(
+            "UPDATE tasks SET title = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+            params![title, id],
+        )?;
         if changed == 0 {
             return Err(Error::TaskNotFound(id));
         }
@@ -144,13 +145,16 @@ impl Store {
         Ok(())
     }
 
-    /// Supprime une tâche. Son temps reste compté dans le chrono principal.
+    /// Supprime une tâche de la liste. Son temps reste compté, et son nom
+    /// reste visible dans l'historique (elle est seulement cachée).
     pub fn delete_task(&mut self, id: i64, now: Millis) -> Result<()> {
         let tx = self.conn.transaction()?;
         task_is_done(&tx, id)?; // vérifie que la tâche existe
         detach_task(&tx, Some(id), now)?;
-        // Les segments de la tâche restent (task_id passe à NULL).
-        tx.execute("DELETE FROM tasks WHERE id = ?1", [id])?;
+        tx.execute(
+            "UPDATE tasks SET deleted_at = ?1 WHERE id = ?2",
+            params![now, id],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -224,6 +228,7 @@ impl Store {
             "SELECT t.id, t.title, t.done, COALESCE(SUM(s.ended_at - s.started_at), 0)
              FROM tasks t
              LEFT JOIN segments s ON s.task_id = t.id AND s.ended_at IS NOT NULL
+             WHERE t.deleted_at IS NULL
              GROUP BY t.id
              ORDER BY t.done, t.done_at, t.position",
         )?;
@@ -304,11 +309,16 @@ fn detach_task(conn: &Connection, only: Option<i64>, now: Millis) -> Result<()> 
     Ok(())
 }
 
-/// Renvoie si la tâche est terminée, ou une erreur si elle n'existe pas.
+/// Renvoie si la tâche est terminée, ou une erreur si elle n'existe pas
+/// (ou a été supprimée).
 fn task_is_done(conn: &Connection, id: i64) -> Result<bool> {
-    conn.query_row("SELECT done FROM tasks WHERE id = ?1", [id], |row| row.get(0))
-        .optional()?
-        .ok_or(Error::TaskNotFound(id))
+    conn.query_row(
+        "SELECT done FROM tasks WHERE id = ?1 AND deleted_at IS NULL",
+        [id],
+        |row| row.get(0),
+    )
+    .optional()?
+    .ok_or(Error::TaskNotFound(id))
 }
 
 /// Tâche mise en pause, si elle existe encore et n'est pas terminée.
@@ -317,7 +327,11 @@ fn resumable_task(conn: &Connection) -> Result<Option<i64>> {
         return Ok(None);
     };
     let done: Option<bool> = conn
-        .query_row("SELECT done FROM tasks WHERE id = ?1", [id], |row| row.get(0))
+        .query_row(
+            "SELECT done FROM tasks WHERE id = ?1 AND deleted_at IS NULL",
+            [id],
+            |row| row.get(0),
+        )
         .optional()?;
     Ok((done == Some(false)).then_some(id))
 }

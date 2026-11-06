@@ -9,6 +9,25 @@ export interface TaskView {
   closedMs: number;
 }
 
+/** Total d'un jour, pour la heatmap. */
+export interface DayTotal {
+  /** "2026-11-06" */
+  day: string;
+  totalMs: number;
+}
+
+export interface DayTask {
+  title: string;
+  ms: number;
+}
+
+/** Résumé d'un jour. Le temps sans tâche compte dans le total, pas dans la liste. */
+export interface DayDetail {
+  day: string;
+  totalMs: number;
+  tasks: DayTask[];
+}
+
 /** "system" suit le réglage de Windows. */
 export type ThemeMode = 'system' | 'light' | 'dark';
 

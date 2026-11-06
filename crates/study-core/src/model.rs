@@ -31,6 +31,33 @@ impl ThemeMode {
     }
 }
 
+/// Total d'un jour, pour la heatmap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DayTotal {
+    /// "2026-11-06"
+    pub day: String,
+    pub total_ms: Millis,
+}
+
+/// Temps passé sur une tâche un jour donné.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DayTask {
+    pub title: String,
+    pub ms: Millis,
+}
+
+/// Résumé d'un jour : total, et tâches de la plus longue à la plus courte.
+/// Le temps passé sans tâche compte dans le total mais n'apparaît pas dans la liste.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DayDetail {
+    pub day: String,
+    pub total_ms: Millis,
+    pub tasks: Vec<DayTask>,
+}
+
 /// Réglages de l'utilisateur.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -5,12 +5,13 @@
 //! somme calculée. Le chrono principal ne s'arrête que sur pause.
 
 mod error;
+mod history;
 mod model;
 mod schema;
 mod store;
 pub mod time;
 
 pub use error::{Error, Result};
-pub use model::{Settings, Snapshot, TaskView, ThemeMode};
+pub use model::{DayDetail, DayTask, DayTotal, Settings, Snapshot, TaskView, ThemeMode};
 pub use store::Store;
 pub use time::Millis;

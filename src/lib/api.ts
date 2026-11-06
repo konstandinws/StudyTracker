@@ -1,7 +1,7 @@
 // Appels vers le cœur Rust. Chaque commande renvoie le nouvel état complet.
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { Settings, Snapshot, ThemeMode } from './types';
+import type { DayDetail, DayTotal, Settings, Snapshot, ThemeMode } from './types';
 
 export const api = {
   getState: () => invoke<Snapshot>('get_state'),
@@ -19,6 +19,9 @@ export const api = {
   setMiniMode: (on: boolean) => invoke<void>('set_mini_mode', { on }),
   getMiniMode: () => invoke<boolean>('get_mini_mode'),
 
+  getHistory: (days: number) => invoke<DayTotal[]>('get_history', { days }),
+  getDayDetail: (day: string) => invoke<DayDetail>('get_day_detail', { day }),
+
   getSettings: () => invoke<Settings>('get_settings'),
   setTheme: (theme: ThemeMode) => invoke<Settings>('set_theme', { theme }),
 
@@ -27,4 +30,7 @@ export const api = {
     listen<Snapshot>('state-changed', (event) => handler(event.payload)),
   onSettingsChanged: (handler: (settings: Settings) => void): Promise<UnlistenFn> =>
     listen<Settings>('settings-changed', (event) => handler(event.payload)),
+  /** Un ou plusieurs jours viennent d'être figés (après minuit). */
+  onHistoryChanged: (handler: () => void): Promise<UnlistenFn> =>
+    listen('history-changed', () => handler()),
 };

@@ -14,10 +14,30 @@ pub fn local_day_bounds(at: Millis) -> (Millis, Millis) {
 
 /// Comme [`local_day_bounds`], pour n'importe quel fuseau (utile pour les tests).
 pub fn day_bounds_in<Tz: TimeZone>(at: Millis, tz: &Tz) -> (Millis, Millis) {
-    let utc = DateTime::<Utc>::from_timestamp_millis(at).unwrap_or_default();
-    let date = utc.with_timezone(tz).date_naive();
+    date_bounds_in(date_in(at, tz), tz)
+}
+
+/// Jour (date du calendrier) qui contient `at` dans le fuseau `tz`.
+pub fn date_in<Tz: TimeZone>(at: Millis, tz: &Tz) -> NaiveDate {
+    DateTime::<Utc>::from_timestamp_millis(at)
+        .unwrap_or_default()
+        .with_timezone(tz)
+        .date_naive()
+}
+
+/// Début (inclus) et fin (exclue) d'un jour du calendrier dans le fuseau `tz`.
+pub fn date_bounds_in<Tz: TimeZone>(date: NaiveDate, tz: &Tz) -> (Millis, Millis) {
     let next = date.succ_opt().unwrap_or(date);
     (midnight(date, tz), midnight(next, tz))
+}
+
+/// Clé d'un jour, au format "2026-11-06" (aussi utilisée par l'interface).
+pub fn day_key(date: NaiveDate) -> String {
+    date.format("%Y-%m-%d").to_string()
+}
+
+pub fn parse_day_key(key: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(key, "%Y-%m-%d").ok()
 }
 
 /// Minuit local d'un jour. Gère les fuseaux où minuit n'existe pas

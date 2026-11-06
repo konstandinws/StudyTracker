@@ -11,6 +11,9 @@ pub enum Error {
 
     #[error("le titre de la tâche est vide")]
     EmptyTitle,
+
+    #[error("jour invalide : {0} (format attendu : AAAA-MM-JJ)")]
+    InvalidDay(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

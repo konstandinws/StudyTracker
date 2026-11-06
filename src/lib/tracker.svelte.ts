@@ -1,9 +1,11 @@
 // État de l'interface. La vérité est dans Rust : ici on garde le dernier
 // état reçu et une horloge locale qui fait avancer l'affichage.
 import { api } from './api';
-import type { Snapshot, TaskView, ThemeMode } from './types';
+import type { DayTotal, Snapshot, TaskView, ThemeMode } from './types';
 
 const TICK_MS = 250;
+/** 53 semaines, comme GitHub. */
+export const HISTORY_DAYS = 53 * 7;
 
 function message(error: unknown): string {
   return typeof error === 'string' ? error : error instanceof Error ? error.message : String(error);
@@ -14,6 +16,11 @@ class Tracker {
   now = $state(Date.now());
   mini = $state(false);
   error = $state<string | null>(null);
+
+  /** Onglet affiché dans la grande fenêtre. */
+  view = $state<'timer' | 'history'>('timer');
+  /** Totaux des jours passés (et d'aujourd'hui au moment du chargement). */
+  history = $state<DayTotal[]>([]);
 
   /** Thème choisi ("system" tant que l'utilisateur n'a rien choisi). */
   theme = $state<ThemeMode>('system');
@@ -61,6 +68,7 @@ class Tracker {
     this.started = true;
     await api.onStateChanged((snapshot) => (this.snap = snapshot));
     await api.onSettingsChanged((settings) => (this.theme = settings.theme));
+    await api.onHistoryChanged(() => this.loadHistory());
     matchMedia('(prefers-color-scheme: dark)').addEventListener(
       'change',
       (event) => (this.systemDark = event.matches),
@@ -85,7 +93,9 @@ class Tracker {
     // Minuit passé : on redemande l'état pour repartir de zéro sur le nouveau jour.
     if (this.snap && this.now >= this.snap.dayEnd && !this.refreshing) {
       this.refreshing = true;
-      this.apply(api.getState()).finally(() => (this.refreshing = false));
+      Promise.all([this.apply(api.getState()), this.loadHistory()]).finally(
+        () => (this.refreshing = false),
+      );
     }
   }
 
@@ -97,6 +107,14 @@ class Tracker {
       this.error = message(error);
     }
   }
+
+  loadHistory = async () => {
+    try {
+      this.history = await api.getHistory(HISTORY_DAYS);
+    } catch (error) {
+      this.error = message(error);
+    }
+  };
 
   toggleMain = () => this.apply(this.running ? api.pauseMain() : api.startMain());
   startTask = (id: number) => this.apply(api.startTask(id));

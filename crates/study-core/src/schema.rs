@@ -43,6 +43,27 @@ const MIGRATIONS: &[&str] = &[
         value TEXT NOT NULL
     );
     "#,
+    // v3 : historique (« commits » quotidiens) et suppression douce des tâches
+    r#"
+    -- Une tâche supprimée est seulement cachée : son nom reste dans l'historique.
+    ALTER TABLE tasks ADD COLUMN deleted_at INTEGER;
+
+    -- Un jour terminé, figé à minuit : total du jour (tâches ou pas).
+    CREATE TABLE day_commits (
+        day          TEXT    PRIMARY KEY,   -- '2026-11-06', jour local
+        total_ms     INTEGER NOT NULL,
+        committed_at INTEGER NOT NULL
+    );
+
+    -- Temps de chaque tâche ce jour-là, avec son nom au moment du commit.
+    CREATE TABLE day_task_totals (
+        day     TEXT    NOT NULL REFERENCES day_commits(day) ON DELETE CASCADE,
+        task_id INTEGER NOT NULL,
+        title   TEXT    NOT NULL,
+        ms      INTEGER NOT NULL
+    );
+    CREATE INDEX day_task_totals_by_day ON day_task_totals (day);
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {

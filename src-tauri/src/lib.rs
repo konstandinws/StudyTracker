@@ -9,11 +9,12 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use study_core::time::now_ms;
-use study_core::{Millis, Settings, Snapshot, Store, ThemeMode};
+use study_core::{DayDetail, DayTotal, Millis, Settings, Snapshot, Store, ThemeMode};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 const STATE_CHANGED: &str = "state-changed";
 const SETTINGS_CHANGED: &str = "settings-changed";
+const HISTORY_CHANGED: &str = "history-changed";
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(30);
 
 struct AppState {
@@ -92,6 +93,22 @@ fn delete_task(app: AppHandle, state: State<'_, AppState>, id: i64) -> CmdResult
     mutate(&app, &state, |store, now| store.delete_task(id, now))
 }
 
+/// Totaux des `days` derniers jours, pour la heatmap.
+#[tauri::command]
+fn get_history(state: State<'_, AppState>, days: u32) -> CmdResult<Vec<DayTotal>> {
+    let mut store = state.store.lock().map_err(|e| e.to_string())?;
+    let now = now_ms();
+    store.commit_pending_days(now).map_err(|e| e.to_string())?;
+    store.history(now, days).map_err(|e| e.to_string())
+}
+
+/// Résumé d'un jour ("2026-11-06") : total et temps par tâche.
+#[tauri::command]
+fn get_day_detail(state: State<'_, AppState>, day: String) -> CmdResult<DayDetail> {
+    let store = state.store.lock().map_err(|e| e.to_string())?;
+    store.day_detail(&day, now_ms()).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn get_settings(state: State<'_, AppState>) -> CmdResult<Settings> {
     let store = state.store.lock().map_err(|e| e.to_string())?;
@@ -122,13 +139,22 @@ fn apply_window_theme(app: &AppHandle, theme: ThemeMode) {
     }
 }
 
-/// Note un signe de vie toutes les 30 s : en cas de crash, le temps
-/// compté s'arrête au dernier signe de vie au lieu de courir jusqu'au relancement.
+/// Toutes les 30 s :
+/// - note un signe de vie (en cas de crash, le temps compté s'arrête là) ;
+/// - fige les jours terminés : c'est le « commit » de minuit.
 fn spawn_heartbeat(app: AppHandle) {
     std::thread::spawn(move || {
         loop {
-            if let Ok(store) = app.state::<AppState>().store.lock() {
-                let _ = store.heartbeat(now_ms());
+            let committed = match app.state::<AppState>().store.lock() {
+                Ok(mut store) => {
+                    let now = now_ms();
+                    let _ = store.heartbeat(now);
+                    store.commit_pending_days(now).unwrap_or(0)
+                }
+                Err(_) => 0,
+            };
+            if committed > 0 {
+                let _ = app.emit(HISTORY_CHANGED, ());
             }
             std::thread::sleep(HEARTBEAT_EVERY);
         }
@@ -143,6 +169,8 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
             let mut store = Store::open(data_dir.join("study-tracker.db"))?;
             store.recover(now_ms())?;
+            // Rattrapage : fige les jours passés pendant que l'app était fermée.
+            store.commit_pending_days(now_ms())?;
             apply_window_theme(app.handle(), store.settings()?.theme);
             app.manage(AppState {
                 store: Mutex::new(store),
@@ -161,6 +189,8 @@ pub fn run() {
             rename_task,
             set_task_done,
             delete_task,
+            get_history,
+            get_day_detail,
             get_settings,
             set_theme,
             window::set_mini_mode,
