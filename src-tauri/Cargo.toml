@@ -1,0 +1,20 @@
+[package]
+name = "study-tracker"
+version = "0.1.0"
+description = "Suivi du temps d'étude"
+edition = "2024"
+
+[lib]
+# Le suffixe `_lib` évite un conflit de nom avec l'exécutable sous Windows
+# (voir https://github.com/rust-lang/cargo/issues/8519).
+name = "study_tracker_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+study-core = { path = "../crates/study-core" }

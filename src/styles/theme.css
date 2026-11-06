@@ -1,0 +1,45 @@
+/*
+ * Thèmes. Toutes les couleurs de l'app passent par ces variables :
+ * changer de thème = redéfinir ces blocs (plus tard, chargés depuis des fichiers JSON).
+ * L'attribut data-theme="light" | "dark" est posé sur <html> par l'app.
+ */
+
+/* Sombre (par défaut) */
+:root {
+  --bg: #161618;
+  --bg-image: linear-gradient(180deg, #1b1b1e 0%, #141416 100%);
+  --surface: rgba(255, 255, 255, 0.05);
+  --surface-2: rgba(255, 255, 255, 0.09);
+  --line: rgba(255, 255, 255, 0.1);
+
+  --text: #ececef;
+  --muted: #9a9aa3;
+  --accent: #ececef;
+  --accent-ink: #161618;
+  --live: #6ea8fe;
+  --danger: #ff8f8f;
+
+  --radius: 12px;
+  --font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-digits: 'Cascadia Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
+
+  color-scheme: dark;
+}
+
+/* Clair */
+:root[data-theme='light'] {
+  --bg: #f4f4f6;
+  --bg-image: linear-gradient(180deg, #f8f8fa 0%, #eeeef1 100%);
+  --surface: #ffffff;
+  --surface-2: rgba(0, 0, 0, 0.06);
+  --line: rgba(0, 0, 0, 0.1);
+
+  --text: #1b1b1f;
+  --muted: #686871;
+  --accent: #1b1b1f;
+  --accent-ink: #ffffff;
+  --live: #2563d9;
+  --danger: #c93c3c;
+
+  color-scheme: light;
+}

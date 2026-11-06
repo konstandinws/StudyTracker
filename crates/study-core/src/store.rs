@@ -1,0 +1,563 @@
+use std::path::Path;
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::error::{Error, Result};
+use crate::model::{Settings, Snapshot, TaskView, ThemeMode};
+use crate::schema;
+use crate::time::{Millis, local_day_bounds};
+
+/// Tâche à reprendre quand on relance le chrono après une pause.
+const META_PAUSED_TASK: &str = "paused_task";
+/// Dernier signe de vie de l'app (pour réparer après un crash).
+const META_HEARTBEAT: &str = "heartbeat";
+
+const SETTING_THEME: &str = "theme";
+
+const MAX_TITLE_CHARS: usize = 200;
+
+/// Segment encore ouvert : le chrono principal tourne.
+#[derive(Debug, Clone, Copy)]
+struct OpenSegment {
+    id: i64,
+    task_id: Option<i64>,
+    started_at: Millis,
+}
+
+/// Accès aux données. Toutes les opérations prennent l'heure `now`
+/// en paramètre, ce qui rend la logique testable sans attendre.
+pub struct Store {
+    conn: Connection,
+}
+
+impl Store {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::init(Connection::open(path)?)
+    }
+
+    pub fn open_in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(mut conn: Connection) -> Result<Self> {
+        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        schema::migrate(&mut conn)?;
+        Ok(Self { conn })
+    }
+
+    // ------------------------------------------------------------------
+    // Chrono principal
+    // ------------------------------------------------------------------
+
+    /// Lance le chrono principal. Reprend la tâche mise en pause, s'il y en a une.
+    pub fn start_main(&mut self, now: Millis) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        if open_segment(&tx)?.is_none() {
+            let task = resumable_task(&tx)?;
+            set_meta(&tx, META_PAUSED_TASK, None)?;
+            insert_segment(&tx, task, now)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Met le chrono principal en pause et retient la tâche en cours.
+    pub fn pause_main(&mut self, now: Millis) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        if let Some(segment) = open_segment(&tx)? {
+            close_segment(&tx, segment, now)?;
+            set_meta(&tx, META_PAUSED_TASK, segment.task_id)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // Tâches
+    // ------------------------------------------------------------------
+
+    /// Lance une tâche. Lance aussi le chrono principal s'il était en pause.
+    pub fn start_task(&mut self, id: i64, now: Millis) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        if task_is_done(&tx, id)? {
+            return Err(Error::TaskDone(id));
+        }
+        let open = open_segment(&tx)?;
+        let already_running = open.is_some_and(|s| s.task_id == Some(id));
+        if !already_running {
+            if let Some(segment) = open {
+                close_segment(&tx, segment, now)?;
+            }
+            insert_segment(&tx, Some(id), now)?;
+        }
+        set_meta(&tx, META_PAUSED_TASK, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Arrête la tâche en cours. Le chrono principal continue, sans tâche.
+    pub fn stop_task(&mut self, now: Millis) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        detach_task(&tx, None, now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn add_task(&mut self, title: &str, now: Millis) -> Result<i64> {
+        let title = clean_title(title)?;
+        let position: i64 = self.conn.query_row(
+            "SELECT COALESCE(MAX(position), 0) + 1 FROM tasks",
+            [],
+            |row| row.get(0),
+        )?;
+        self.conn.execute(
+            "INSERT INTO tasks (title, position, created_at) VALUES (?1, ?2, ?3)",
+            params![title, position, now],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn rename_task(&mut self, id: i64, title: &str) -> Result<()> {
+        let title = clean_title(title)?;
+        let changed = self
+            .conn
+            .execute("UPDATE tasks SET title = ?1 WHERE id = ?2", params![title, id])?;
+        if changed == 0 {
+            return Err(Error::TaskNotFound(id));
+        }
+        Ok(())
+    }
+
+    /// Coche ou décoche une tâche. Terminer la tâche en cours l'arrête,
+    /// sans passer à la suivante : le chrono principal continue.
+    pub fn set_task_done(&mut self, id: i64, done: bool, now: Millis) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        task_is_done(&tx, id)?; // vérifie que la tâche existe
+        if done {
+            detach_task(&tx, Some(id), now)?;
+        }
+        tx.execute(
+            "UPDATE tasks SET done = ?1, done_at = ?2 WHERE id = ?3",
+            params![done, done.then_some(now), id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Supprime une tâche. Son temps reste compté dans le chrono principal.
+    pub fn delete_task(&mut self, id: i64, now: Millis) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        task_is_done(&tx, id)?; // vérifie que la tâche existe
+        detach_task(&tx, Some(id), now)?;
+        // Les segments de la tâche restent (task_id passe à NULL).
+        tx.execute("DELETE FROM tasks WHERE id = ?1", [id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // Réglages
+    // ------------------------------------------------------------------
+
+    pub fn settings(&self) -> Result<Settings> {
+        let theme = get_setting(&self.conn, SETTING_THEME)?
+            .and_then(|value| ThemeMode::parse(&value))
+            .unwrap_or_default();
+        Ok(Settings { theme })
+    }
+
+    pub fn set_theme(&mut self, theme: ThemeMode) -> Result<()> {
+        set_setting(&self.conn, SETTING_THEME, theme.as_str())
+    }
+
+    // ------------------------------------------------------------------
+    // Robustesse
+    // ------------------------------------------------------------------
+
+    /// Note un signe de vie. À appeler régulièrement pendant que l'app tourne.
+    pub fn heartbeat(&self, now: Millis) -> Result<()> {
+        set_meta(&self.conn, META_HEARTBEAT, Some(now))
+    }
+
+    /// Au lancement : un segment encore ouvert veut dire que l'app s'est
+    /// arrêtée sans pause (crash, coupure). On le ferme au dernier signe
+    /// de vie et on passe en pause, sur la même tâche.
+    pub fn recover(&mut self, now: Millis) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        if let Some(segment) = open_segment(&tx)? {
+            let last_seen = get_meta(&tx, META_HEARTBEAT)?.unwrap_or(segment.started_at);
+            close_segment(&tx, segment, last_seen.min(now))?;
+            set_meta(&tx, META_PAUSED_TASK, segment.task_id)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // Lecture
+    // ------------------------------------------------------------------
+
+    /// État complet pour le jour local en cours.
+    pub fn snapshot(&self, now: Millis) -> Result<Snapshot> {
+        self.snapshot_for_day(now, local_day_bounds(now))
+    }
+
+    /// État complet pour un jour donné par ses bornes `[début, fin)`.
+    pub fn snapshot_for_day(&self, now: Millis, day: (Millis, Millis)) -> Result<Snapshot> {
+        let (day_start, day_end) = day;
+        let open = open_segment(&self.conn)?;
+        let current_task_id = match open {
+            Some(segment) => segment.task_id,
+            None => resumable_task(&self.conn)?,
+        };
+
+        // Segments fermés qui touchent le jour, coupés aux bornes du jour.
+        let today_closed_ms: Millis = self.conn.query_row(
+            "SELECT COALESCE(SUM(MIN(ended_at, ?2) - MAX(started_at, ?1)), 0)
+             FROM segments
+             WHERE ended_at IS NOT NULL AND ended_at > ?1 AND started_at < ?2",
+            params![day_start, day_end],
+            |row| row.get(0),
+        )?;
+
+        let mut stmt = self.conn.prepare(
+            "SELECT t.id, t.title, t.done, COALESCE(SUM(s.ended_at - s.started_at), 0)
+             FROM tasks t
+             LEFT JOIN segments s ON s.task_id = t.id AND s.ended_at IS NOT NULL
+             GROUP BY t.id
+             ORDER BY t.done, t.done_at, t.position",
+        )?;
+        let tasks = stmt
+            .query_map([], |row| {
+                Ok(TaskView {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    done: row.get(2)?,
+                    closed_ms: row.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        Ok(Snapshot {
+            now,
+            day_start,
+            day_end,
+            running: open.is_some(),
+            running_since: open.map(|s| s.started_at),
+            current_task_id,
+            today_closed_ms,
+            tasks,
+        })
+    }
+}
+
+// ----------------------------------------------------------------------
+// Petites fonctions SQL partagées
+// ----------------------------------------------------------------------
+
+fn open_segment(conn: &Connection) -> Result<Option<OpenSegment>> {
+    Ok(conn
+        .query_row(
+            "SELECT id, task_id, started_at FROM segments WHERE ended_at IS NULL",
+            [],
+            |row| {
+                Ok(OpenSegment {
+                    id: row.get(0)?,
+                    task_id: row.get(1)?,
+                    started_at: row.get(2)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+fn insert_segment(conn: &Connection, task_id: Option<i64>, at: Millis) -> Result<()> {
+    conn.execute(
+        "INSERT INTO segments (task_id, started_at) VALUES (?1, ?2)",
+        params![task_id, at],
+    )?;
+    Ok(())
+}
+
+fn close_segment(conn: &Connection, segment: OpenSegment, at: Millis) -> Result<()> {
+    conn.execute(
+        "UPDATE segments SET ended_at = ?1 WHERE id = ?2",
+        params![at.max(segment.started_at), segment.id],
+    )?;
+    Ok(())
+}
+
+/// Retire la tâche en cours (ou seulement `only`, si précisée) sans arrêter
+/// le chrono principal : le segment est coupé et un segment sans tâche prend
+/// le relais. Oublie aussi la tâche mise en pause si c'est elle.
+fn detach_task(conn: &Connection, only: Option<i64>, now: Millis) -> Result<()> {
+    let concerned = |task: Option<i64>| task.is_some() && (only.is_none() || task == only);
+    if let Some(segment) = open_segment(conn)? {
+        if concerned(segment.task_id) {
+            close_segment(conn, segment, now)?;
+            insert_segment(conn, None, now)?;
+        }
+    }
+    if concerned(get_meta(conn, META_PAUSED_TASK)?) {
+        set_meta(conn, META_PAUSED_TASK, None)?;
+    }
+    Ok(())
+}
+
+/// Renvoie si la tâche est terminée, ou une erreur si elle n'existe pas.
+fn task_is_done(conn: &Connection, id: i64) -> Result<bool> {
+    conn.query_row("SELECT done FROM tasks WHERE id = ?1", [id], |row| row.get(0))
+        .optional()?
+        .ok_or(Error::TaskNotFound(id))
+}
+
+/// Tâche mise en pause, si elle existe encore et n'est pas terminée.
+fn resumable_task(conn: &Connection) -> Result<Option<i64>> {
+    let Some(id) = get_meta(conn, META_PAUSED_TASK)? else {
+        return Ok(None);
+    };
+    let done: Option<bool> = conn
+        .query_row("SELECT done FROM tasks WHERE id = ?1", [id], |row| row.get(0))
+        .optional()?;
+    Ok((done == Some(false)).then_some(id))
+}
+
+fn get_meta(conn: &Connection, key: &str) -> Result<Option<i64>> {
+    Ok(conn
+        .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
+            row.get::<_, Option<i64>>(0)
+        })
+        .optional()?
+        .flatten())
+}
+
+fn set_meta(conn: &Connection, key: &str, value: Option<i64>) -> Result<()> {
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+fn get_setting(conn: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| row.get(0))
+        .optional()?)
+}
+
+fn set_setting(conn: &Connection, key: &str, value: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+fn clean_title(title: &str) -> Result<String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(Error::EmptyTitle);
+    }
+    Ok(title.chars().take(MAX_TITLE_CHARS).collect())
+}
+
+// ----------------------------------------------------------------------
+// Tests
+// ----------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIN: Millis = 60_000;
+    const DAY_LEN: Millis = 24 * 60 * MIN;
+    const DAY: (Millis, Millis) = (0, DAY_LEN);
+
+    fn store() -> Store {
+        Store::open_in_memory().unwrap()
+    }
+
+    fn snap(s: &Store, now: Millis) -> Snapshot {
+        s.snapshot_for_day(now, DAY).unwrap()
+    }
+
+    #[test]
+    fn main_timer_keeps_running_between_tasks() {
+        let mut s = store();
+        let a = s.add_task("Séries entières", 0).unwrap();
+        let b = s.add_task("Fiche thermo", 0).unwrap();
+
+        s.start_task(a, 0).unwrap();
+        s.start_task(b, 10 * MIN).unwrap(); // changement de tâche
+        s.stop_task(25 * MIN).unwrap(); // plus de tâche, le chrono continue
+
+        let state = snap(&s, 30 * MIN);
+        assert!(state.running);
+        assert_eq!(state.current_task_id, None);
+        assert_eq!(state.today_ms(), 30 * MIN);
+        assert_eq!(state.task_ms(a), Some(10 * MIN));
+        assert_eq!(state.task_ms(b), Some(15 * MIN));
+    }
+
+    #[test]
+    fn finishing_the_active_task_does_not_start_the_next_one() {
+        let mut s = store();
+        let a = s.add_task("A", 0).unwrap();
+        let b = s.add_task("B", 0).unwrap();
+
+        s.start_task(a, 0).unwrap();
+        s.set_task_done(a, true, 20 * MIN).unwrap();
+
+        let state = snap(&s, 30 * MIN);
+        assert!(state.running, "le chrono principal continue");
+        assert_eq!(state.current_task_id, None, "aucune tâche suivante lancée");
+        assert_eq!(state.today_ms(), 30 * MIN);
+        assert_eq!(state.task_ms(a), Some(20 * MIN));
+        assert_eq!(state.task_ms(b), Some(0));
+        assert!(state.tasks.iter().find(|t| t.id == a).unwrap().done);
+    }
+
+    #[test]
+    fn done_tasks_go_to_the_bottom() {
+        let mut s = store();
+        let a = s.add_task("A", 0).unwrap();
+        let b = s.add_task("B", 0).unwrap();
+        s.set_task_done(a, true, MIN).unwrap();
+        let ids: Vec<i64> = snap(&s, MIN).tasks.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![b, a]);
+    }
+
+    #[test]
+    fn pause_then_resume_keeps_the_task() {
+        let mut s = store();
+        let a = s.add_task("A", 0).unwrap();
+
+        s.start_task(a, 0).unwrap();
+        s.pause_main(10 * MIN).unwrap();
+
+        let paused = snap(&s, 50 * MIN);
+        assert!(!paused.running);
+        assert_eq!(paused.current_task_id, Some(a));
+        assert_eq!(paused.today_ms(), 10 * MIN, "la pause n'est pas comptée");
+
+        s.start_main(50 * MIN).unwrap();
+        let resumed = snap(&s, 60 * MIN);
+        assert!(resumed.running);
+        assert_eq!(resumed.current_task_id, Some(a));
+        assert_eq!(resumed.today_ms(), 20 * MIN);
+        assert_eq!(resumed.task_ms(a), Some(20 * MIN));
+    }
+
+    #[test]
+    fn starting_a_task_while_paused_starts_the_main_timer() {
+        let mut s = store();
+        let a = s.add_task("A", 0).unwrap();
+        s.start_task(a, 0).unwrap();
+        let state = snap(&s, 5 * MIN);
+        assert!(state.running);
+        assert_eq!(state.today_ms(), 5 * MIN);
+    }
+
+    #[test]
+    fn time_is_split_at_midnight() {
+        let mut s = store();
+        let day2 = (DAY_LEN, 2 * DAY_LEN);
+
+        // Révision de 23 h 30 à 0 h 30
+        s.start_main(DAY_LEN - 30 * MIN).unwrap();
+        s.pause_main(DAY_LEN + 30 * MIN).unwrap();
+
+        let now = DAY_LEN + 60 * MIN;
+        assert_eq!(s.snapshot_for_day(now, DAY).unwrap().today_ms(), 30 * MIN);
+        assert_eq!(s.snapshot_for_day(now, day2).unwrap().today_ms(), 30 * MIN);
+    }
+
+    #[test]
+    fn running_segment_started_yesterday_only_counts_today_part() {
+        let mut s = store();
+        let day2 = (DAY_LEN, 2 * DAY_LEN);
+        s.start_main(DAY_LEN - 30 * MIN).unwrap();
+        let state = s.snapshot_for_day(DAY_LEN + 10 * MIN, day2).unwrap();
+        assert_eq!(state.today_ms(), 10 * MIN);
+    }
+
+    #[test]
+    fn recover_closes_a_forgotten_segment_at_last_heartbeat() {
+        let mut s = store();
+        let a = s.add_task("A", 0).unwrap();
+        s.start_task(a, 0).unwrap();
+        s.heartbeat(10 * MIN).unwrap();
+        // ... crash, l'app est relancée une heure plus tard
+        s.recover(70 * MIN).unwrap();
+
+        let state = snap(&s, 70 * MIN);
+        assert!(!state.running);
+        assert_eq!(state.current_task_id, Some(a), "reprend la même tâche");
+        assert_eq!(state.task_ms(a), Some(10 * MIN));
+        assert_eq!(state.today_ms(), 10 * MIN);
+    }
+
+    #[test]
+    fn deleting_the_active_task_keeps_the_day_total() {
+        let mut s = store();
+        let a = s.add_task("A", 0).unwrap();
+        s.start_task(a, 0).unwrap();
+        s.delete_task(a, 10 * MIN).unwrap();
+
+        let state = snap(&s, 20 * MIN);
+        assert!(state.running);
+        assert_eq!(state.current_task_id, None);
+        assert!(state.tasks.is_empty());
+        assert_eq!(state.today_ms(), 20 * MIN);
+    }
+
+    #[test]
+    fn cannot_start_a_done_task() {
+        let mut s = store();
+        let a = s.add_task("A", 0).unwrap();
+        s.set_task_done(a, true, 0).unwrap();
+        assert!(matches!(s.start_task(a, MIN), Err(Error::TaskDone(_))));
+    }
+
+    #[test]
+    fn titles_are_trimmed_and_must_not_be_empty() {
+        let mut s = store();
+        assert!(matches!(s.add_task("   ", 0), Err(Error::EmptyTitle)));
+        let a = s.add_task("  Anki  ", 0).unwrap();
+        s.rename_task(a, " Anki : 120 cartes ").unwrap();
+        assert_eq!(snap(&s, 0).tasks[0].title, "Anki : 120 cartes");
+        assert!(matches!(s.rename_task(999, "x"), Err(Error::TaskNotFound(999))));
+    }
+
+    #[test]
+    fn theme_follows_the_system_until_chosen() {
+        let mut s = store();
+        assert_eq!(s.settings().unwrap().theme, ThemeMode::System);
+        s.set_theme(ThemeMode::Light).unwrap();
+        assert_eq!(s.settings().unwrap().theme, ThemeMode::Light);
+        s.set_theme(ThemeMode::Dark).unwrap();
+        assert_eq!(s.settings().unwrap().theme, ThemeMode::Dark);
+    }
+
+    #[test]
+    fn data_survives_closing_and_reopening() {
+        let path = std::env::temp_dir().join(format!("study-core-test-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut s = Store::open(&path).unwrap();
+            let a = s.add_task("A", 0).unwrap();
+            s.start_task(a, 0).unwrap();
+            s.pause_main(15 * MIN).unwrap();
+            s.set_theme(ThemeMode::Light).unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let state = snap(&s, 20 * MIN);
+        assert_eq!(state.today_ms(), 15 * MIN);
+        assert_eq!(state.tasks.len(), 1);
+        assert_eq!(s.settings().unwrap().theme, ThemeMode::Light);
+        drop(s);
+        let _ = std::fs::remove_file(&path);
+    }
+}

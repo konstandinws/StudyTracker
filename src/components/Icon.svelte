@@ -1,0 +1,46 @@
+<script lang="ts">
+  type Name = 'play' | 'pause' | 'stop' | 'check' | 'shrink' | 'expand' | 'close' | 'sun' | 'moon';
+
+  let { name, size = 16 }: { name: Name; size?: number } = $props();
+</script>
+
+<svg
+  width={size}
+  height={size}
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  aria-hidden="true"
+>
+  {#if name === 'play'}
+    <path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none" />
+  {:else if name === 'pause'}
+    <rect x="6.5" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none" />
+    <rect x="13.5" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none" />
+  {:else if name === 'stop'}
+    <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" />
+  {:else if name === 'check'}
+    <path d="M5 12.5l4.5 4.5L19 7.5" stroke-width="2.6" />
+  {:else if name === 'shrink'}
+    <polyline points="4 14 10 14 10 20" />
+    <polyline points="20 10 14 10 14 4" />
+    <line x1="14" y1="10" x2="21" y2="3" />
+    <line x1="3" y1="21" x2="10" y2="14" />
+  {:else if name === 'expand'}
+    <polyline points="15 3 21 3 21 9" />
+    <polyline points="9 21 3 21 3 15" />
+    <line x1="21" y1="3" x2="14" y2="10" />
+    <line x1="3" y1="21" x2="10" y2="14" />
+  {:else if name === 'close'}
+    <line x1="6" y1="6" x2="18" y2="18" />
+    <line x1="18" y1="6" x2="6" y2="18" />
+  {:else if name === 'sun'}
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+  {:else if name === 'moon'}
+    <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+  {/if}
+</svg>

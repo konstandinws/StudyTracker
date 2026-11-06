@@ -1,0 +1,12 @@
+# Dépendances et builds
+node_modules/
+dist/
+target/
+
+# Généré par Tauri
+src-tauri/gen/schemas/
+
+# Divers
+.DS_Store
+*.local
+vite.config.js.timestamp-*

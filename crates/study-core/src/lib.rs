@@ -1,0 +1,16 @@
+//! Logique du Study Tracker, indépendante de toute interface.
+//!
+//! Le temps n'est jamais stocké comme un compteur : on enregistre des
+//! segments `[début, fin]` (avec ou sans tâche) et chaque chrono est une
+//! somme calculée. Le chrono principal ne s'arrête que sur pause.
+
+mod error;
+mod model;
+mod schema;
+mod store;
+pub mod time;
+
+pub use error::{Error, Result};
+pub use model::{Settings, Snapshot, TaskView, ThemeMode};
+pub use store::Store;
+pub use time::Millis;
