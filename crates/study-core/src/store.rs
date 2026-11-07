@@ -132,12 +132,24 @@ impl Store {
     /// gardent leur place relative, après celles-ci).
     pub fn reorder_tasks(&mut self, ids: &[i64]) -> Result<()> {
         let tx = self.conn.transaction()?;
-        for (index, id) in ids.iter().enumerate() {
-            tx.execute(
-                "UPDATE tasks SET position = ?1 WHERE id = ?2 AND deleted_at IS NULL",
-                params![index as i64 + 1, id],
-            )?;
+        set_task_positions(&tx, ids)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Range une tâche dans un projet (ou hors projet avec `None`), puis
+    /// range les tâches de ce groupe dans l'ordre `order` (la tâche comprise).
+    pub fn move_task(&mut self, id: i64, project_id: Option<i64>, order: &[i64]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        task_is_done(&tx, id)?; // vérifie que la tâche existe
+        if let Some(project) = project_id {
+            ensure_project(&tx, project)?;
         }
+        tx.execute(
+            "UPDATE tasks SET project_id = ?1 WHERE id = ?2",
+            params![project_id, id],
+        )?;
+        set_task_positions(&tx, order)?;
         tx.commit()?;
         Ok(())
     }
@@ -176,8 +188,8 @@ impl Store {
     // Projets
     // ------------------------------------------------------------------
 
-    /// Crée un projet avec ses premières tâches. Le projet commence à `now`.
-    /// Les tâches au titre vide sont ignorées.
+    /// Crée un projet avec ses premières tâches, en tête de liste.
+    /// Le projet commence à `now`. Les tâches au titre vide sont ignorées.
     pub fn create_project(
         &mut self,
         name: &str,
@@ -188,9 +200,14 @@ impl Store {
         let name = clean_name(name)?;
         let description = clean_description(description);
         let tx = self.conn.transaction()?;
+        let position: i64 = tx.query_row(
+            "SELECT COALESCE(MIN(position), 1) - 1 FROM projects WHERE deleted_at IS NULL",
+            [],
+            |row| row.get(0),
+        )?;
         tx.execute(
-            "INSERT INTO projects (name, description, created_at) VALUES (?1, ?2, ?3)",
-            params![name, description, now],
+            "INSERT INTO projects (name, description, created_at, position) VALUES (?1, ?2, ?3, ?4)",
+            params![name, description, now, position],
         )?;
         let id = tx.last_insert_rowid();
         for title in tasks {
@@ -212,6 +229,19 @@ impl Store {
         if changed == 0 {
             return Err(Error::ProjectNotFound(id));
         }
+        Ok(())
+    }
+
+    /// Range les projets dans l'ordre donné.
+    pub fn reorder_projects(&mut self, ids: &[i64]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for (index, id) in ids.iter().enumerate() {
+            tx.execute(
+                "UPDATE projects SET position = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+                params![index as i64 + 1, id],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -335,7 +365,7 @@ impl Store {
                               WHERE t.project_id = p.id AND s.ended_at IS NOT NULL), 0)
              FROM projects p
              WHERE p.deleted_at IS NULL
-             ORDER BY p.created_at DESC, p.id DESC",
+             ORDER BY p.position, p.id DESC",
         )?;
         let projects = stmt
             .query_map([], |row| {
@@ -395,6 +425,17 @@ fn insert_task(conn: &Connection, title: &str, project_id: Option<i64>, now: Mil
         params![title, position, now, project_id],
     )?;
     Ok(conn.last_insert_rowid())
+}
+
+/// Range les tâches dans l'ordre donné (positions 1, 2, 3…).
+fn set_task_positions(conn: &Connection, ids: &[i64]) -> Result<()> {
+    for (index, id) in ids.iter().enumerate() {
+        conn.execute(
+            "UPDATE tasks SET position = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+            params![index as i64 + 1, id],
+        )?;
+    }
+    Ok(())
 }
 
 /// Erreur si le projet n'existe pas (ou a été supprimé).
@@ -756,13 +797,65 @@ mod tests {
         assert_eq!(state.today_ms(), 40 * MIN);
     }
 
+    fn project_ids(s: &Store) -> Vec<i64> {
+        snap(s, 0).projects.iter().map(|p| p.id).collect()
+    }
+
+    /// Tâches d'un groupe (projet, ou `None` = sans projet), dans l'ordre affiché.
+    fn group(s: &Store, project: Option<i64>) -> Vec<i64> {
+        snap(s, 0)
+            .tasks
+            .iter()
+            .filter(|t| t.project_id == project)
+            .map(|t| t.id)
+            .collect()
+    }
+
     #[test]
-    fn projects_are_listed_newest_first() {
+    fn new_projects_go_first_and_projects_can_be_reordered() {
         let mut s = store();
-        let old = s.create_project("Ancien", "", &[], 0).unwrap();
-        let new = s.create_project("Récent", "", &[], MIN).unwrap();
-        let ids: Vec<i64> = snap(&s, MIN).projects.iter().map(|p| p.id).collect();
-        assert_eq!(ids, vec![new, old]);
+        let a = s.create_project("A", "", &[], 0).unwrap();
+        let b = s.create_project("B", "", &[], MIN).unwrap();
+        assert_eq!(project_ids(&s), vec![b, a], "le plus récent en tête");
+
+        s.reorder_projects(&[a, b]).unwrap();
+        assert_eq!(project_ids(&s), vec![a, b]);
+
+        let c = s.create_project("C", "", &[], 2 * MIN).unwrap();
+        assert_eq!(project_ids(&s), vec![c, a, b], "un nouveau projet arrive en tête");
+    }
+
+    #[test]
+    fn a_task_can_move_into_and_out_of_a_project() {
+        let mut s = store();
+        let p = s.create_project("P", "", &["A".to_string()], 0).unwrap();
+        let a = project_task(&s, p, "A");
+        let x = s.add_task("X", 0).unwrap();
+        let y = s.add_task("Y", 0).unwrap();
+
+        // X entre dans le projet, avant A
+        s.move_task(x, Some(p), &[x, a]).unwrap();
+        assert_eq!(group(&s, Some(p)), vec![x, a]);
+        assert_eq!(group(&s, None), vec![y]);
+
+        // A sort du projet, après Y
+        s.move_task(a, None, &[y, a]).unwrap();
+        assert_eq!(group(&s, Some(p)), vec![x]);
+        assert_eq!(group(&s, None), vec![y, a]);
+
+        assert!(matches!(s.move_task(a, Some(999), &[a]), Err(Error::ProjectNotFound(999))));
+        assert!(matches!(s.move_task(999, None, &[]), Err(Error::TaskNotFound(999))));
+    }
+
+    #[test]
+    fn a_task_moved_into_a_project_brings_its_time() {
+        let mut s = store();
+        let p = s.create_project("P", "", &[], 0).unwrap();
+        let x = s.add_task("X", 0).unwrap();
+        s.start_task(x, 0).unwrap();
+        s.pause_main(25 * MIN).unwrap();
+        s.move_task(x, Some(p), &[x]).unwrap();
+        assert_eq!(snap(&s, 30 * MIN).project_ms(p), Some(25 * MIN));
     }
 
     #[test]

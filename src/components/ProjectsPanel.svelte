@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Liste des projets, du plus récent au plus ancien. Un clic ouvre le projet.
+  // Liste des projets, dans le même ordre que les dossiers du Chrono. Un clic ouvre le projet.
   import { formatDate, formatHm } from '../lib/format';
   import { tracker } from '../lib/tracker.svelte';
   import Icon from './Icon.svelte';

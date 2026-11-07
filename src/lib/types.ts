@@ -61,6 +61,6 @@ export interface Snapshot {
   /** Temps du jour, segment en cours exclu (ms). */
   todayClosedMs: number;
   tasks: TaskView[];
-  /** Du plus récent au plus ancien. */
+  /** Dans l'ordre choisi (un nouveau projet arrive en tête). */
   projects: ProjectView[];
 }

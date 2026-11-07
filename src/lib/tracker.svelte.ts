@@ -1,6 +1,7 @@
 // État de l'interface. La vérité est dans Rust : ici on garde le dernier
 // état reçu et une horloge locale qui fait avancer l'affichage.
 import { api } from './api';
+import { loadOpenProjects, saveOpenProjects } from './folders';
 import { dayKey } from './format';
 import { loadPeriod, periodBounds, savePeriod, type HistoryPeriod } from './period';
 import type { DayTotal, ProjectView, Snapshot, TaskView, ThemeMode } from './types';
@@ -21,6 +22,8 @@ class Tracker {
   view = $state<'timer' | 'projects' | 'history'>('timer');
   /** Fenêtre de projet ouverte : 'new' pour en créer un, ou l'id du projet affiché. */
   projectDialog = $state<'new' | number | null>(null);
+  /** Projets dont le dossier est ouvert dans la liste des tâches. */
+  openProjects = $state<number[]>(loadOpenProjects());
   /** Période affichée dans l'historique (3, 6, 12 mois ou une année). */
   historyPeriod = $state<HistoryPeriod>(loadPeriod());
   /** Totaux des jours de la période (aujourd'hui tel qu'au dernier chargement). */
@@ -162,26 +165,65 @@ class Tracker {
   setDone = (id: number, done: boolean) => this.apply(api.setTaskDone(id, done));
   deleteTask = (id: number) => this.apply(api.deleteTask(id));
 
+  /** Met ces tâches en tête, dans cet ordre (affichage immédiat, avant la réponse de Rust). */
+  private showTaskOrder(ids: number[], change: (task: TaskView) => TaskView = (task) => task) {
+    if (!this.snap) return;
+    const byId = new Map(this.snap.tasks.map((task) => [task.id, task]));
+    const moved = ids.map((id) => byId.get(id)).filter((task) => task !== undefined).map(change);
+    const others = this.snap.tasks.filter((task) => !ids.includes(task.id));
+    this.snap = { ...this.snap, tasks: [...moved, ...others] };
+  }
+
   /** Nouvel ordre des tâches. Appliqué tout de suite à l'écran, puis enregistré. */
   reorderTasks = (ids: number[]) => {
-    if (this.snap) {
-      const byId = new Map(this.snap.tasks.map((task) => [task.id, task]));
-      const moved = ids.map((id) => byId.get(id)).filter((task) => task !== undefined);
-      const others = this.snap.tasks.filter((task) => !ids.includes(task.id));
-      this.snap = { ...this.snap, tasks: [...moved, ...others] };
-    }
+    this.showTaskOrder(ids);
     return this.apply(api.reorderTasks(ids));
+  };
+
+  /** Range une tâche dans un projet (null = hors projet) ; `order` = nouvel ordre de ce groupe. */
+  moveTask = (id: number, projectId: number | null, order: number[]) => {
+    this.showTaskOrder(order, (task) => (task.id === id ? { ...task, projectId } : task));
+    return this.apply(api.moveTask(id, projectId, order));
+  };
+
+  /** Nouvel ordre des projets. Appliqué tout de suite à l'écran, puis enregistré. */
+  reorderProjects = (ids: number[]) => {
+    if (this.snap) {
+      const byId = new Map(this.snap.projects.map((project) => [project.id, project]));
+      const moved = ids.map((id) => byId.get(id)).filter((project) => project !== undefined);
+      const others = this.snap.projects.filter((project) => !ids.includes(project.id));
+      this.snap = { ...this.snap, projects: [...moved, ...others] };
+    }
+    return this.apply(api.reorderProjects(ids));
+  };
+
+  isProjectOpen = (id: number) => this.openProjects.includes(id);
+  toggleProject = (id: number) => this.setProjectOpen(id, !this.isProjectOpen(id));
+  setProjectOpen = (id: number, open: boolean) => {
+    const others = this.openProjects.filter((other) => other !== id);
+    this.openProjects = open ? [...others, id] : others;
+    saveOpenProjects(this.openProjects);
   };
 
   openNewProject = () => (this.projectDialog = 'new');
   openProject = (id: number) => (this.projectDialog = id);
   closeProjectDialog = () => (this.projectDialog = null);
 
-  createProject = (name: string, description: string, tasks: string[]) =>
-    this.apply(api.createProject(name, description, tasks));
+  /** Crée un projet ; son dossier s'ouvre dans la liste des tâches. */
+  createProject = async (name: string, description: string, tasks: string[]) => {
+    const before = new Set(this.projects.map((project) => project.id));
+    const ok = await this.apply(api.createProject(name, description, tasks));
+    const created = this.projects.find((project) => !before.has(project.id));
+    if (ok && created) this.setProjectOpen(created.id, true);
+    return ok;
+  };
   updateProject = (id: number, name: string, description: string) =>
     this.apply(api.updateProject(id, name, description));
-  deleteProject = (id: number) => this.apply(api.deleteProject(id));
+  deleteProject = async (id: number) => {
+    const ok = await this.apply(api.deleteProject(id));
+    if (ok) this.setProjectOpen(id, false);
+    return ok;
+  };
 
   /** Bascule clair ↔ sombre (à partir du thème affiché). */
   toggleTheme = async () => {

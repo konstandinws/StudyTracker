@@ -77,6 +77,17 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE tasks ADD COLUMN project_id INTEGER REFERENCES projects(id);
     CREATE INDEX tasks_by_project ON tasks (project_id);
     "#,
+    // v5 : ordre des projets, choisi par glisser-déposer
+    r#"
+    ALTER TABLE projects ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+
+    -- Ordre de départ : du plus récent au plus ancien, comme avant.
+    UPDATE projects SET position = (
+        SELECT COUNT(*) FROM projects AS newer
+        WHERE newer.created_at > projects.created_at
+           OR (newer.created_at = projects.created_at AND newer.id > projects.id)
+    ) + 1;
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {

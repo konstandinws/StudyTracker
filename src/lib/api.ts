@@ -19,12 +19,16 @@ export const api = {
   deleteTask: (id: number) => invoke<Snapshot>('delete_task', { id }),
   /** Range les tâches dans cet ordre. */
   reorderTasks: (ids: number[]) => invoke<Snapshot>('reorder_tasks', { ids }),
+  /** Range une tâche dans un projet (null = hors projet) ; `order` = nouvel ordre de ce groupe. */
+  moveTask: (id: number, projectId: number | null, order: number[]) =>
+    invoke<Snapshot>('move_task', { id, projectId, order }),
 
   /** Crée un projet avec ses premières tâches. Il commence maintenant. */
   createProject: (name: string, description: string, tasks: string[]) =>
     invoke<Snapshot>('create_project', { name, description, tasks }),
   updateProject: (id: number, name: string, description: string) =>
     invoke<Snapshot>('update_project', { id, name, description }),
+  reorderProjects: (ids: number[]) => invoke<Snapshot>('reorder_projects', { ids }),
   /** Supprime le projet et ses tâches (leur temps reste dans l'historique). */
   deleteProject: (id: number) => invoke<Snapshot>('delete_project', { id }),
 

@@ -112,7 +112,7 @@ pub struct Snapshot {
     /// Temps du jour, segment en cours exclu.
     pub today_closed_ms: Millis,
     pub tasks: Vec<TaskView>,
-    /// Projets, du plus récent au plus ancien.
+    /// Projets, dans l'ordre choisi (un nouveau projet arrive en tête).
     pub projects: Vec<ProjectView>,
 }
 

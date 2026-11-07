@@ -204,7 +204,7 @@
         {:else if tasks.length > 0}
           <ul class="tasks">
             {#each tasks as task (task.id)}
-              <li><TaskRow {task} sortable={false} showProject={false} /></li>
+              <li><TaskRow {task} sortable={false} /></li>
             {/each}
           </ul>
         {/if}

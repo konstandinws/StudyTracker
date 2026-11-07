@@ -106,6 +106,18 @@ fn reorder_tasks(app: AppHandle, state: State<'_, AppState>, ids: Vec<i64>) -> C
     mutate(&app, &state, |store, _| store.reorder_tasks(&ids))
 }
 
+/// Range une tâche dans un projet (ou hors projet), à la place donnée par `order`.
+#[tauri::command]
+fn move_task(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    project_id: Option<i64>,
+    order: Vec<i64>,
+) -> CmdResult<Snapshot> {
+    mutate(&app, &state, |store, _| store.move_task(id, project_id, &order))
+}
+
 #[tauri::command]
 fn delete_task(app: AppHandle, state: State<'_, AppState>, id: i64) -> CmdResult<Snapshot> {
     mutate(&app, &state, |store, now| store.delete_task(id, now))
@@ -134,6 +146,16 @@ fn update_project(
     description: String,
 ) -> CmdResult<Snapshot> {
     mutate(&app, &state, |store, _| store.update_project(id, &name, &description))
+}
+
+/// Range les projets dans l'ordre donné (glisser-déposer).
+#[tauri::command]
+fn reorder_projects(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ids: Vec<i64>,
+) -> CmdResult<Snapshot> {
+    mutate(&app, &state, |store, _| store.reorder_projects(&ids))
 }
 
 /// Supprime un projet et ses tâches (leur temps reste dans l'historique).
@@ -246,8 +268,10 @@ pub fn run() {
             set_task_done,
             reorder_tasks,
             delete_task,
+            move_task,
             create_project,
             update_project,
+            reorder_projects,
             delete_project,
             get_history,
             get_history_years,

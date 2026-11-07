@@ -31,7 +31,7 @@ crates/study-core/   logique pure : segments de temps, tâches, projets, SQLite 
 src-tauri/           coquille Tauri : commandes appelées par l'interface, mode mini
 src/                 interface Svelte
   lib/               état (tracker.svelte.ts), appels Rust (api.ts), formats
-  components/        FullView, MiniView, TaskRow, ProjectsPanel, ProjectDialog, Icon
+  components/        FullView, MiniView, TaskRow, ProjectRow, ProjectsPanel, ProjectDialog, Icon
   styles/            variables de thème (theme.css) et base
 docs/                plan, architectures, comparaison Tauri / GPUI
 ```
