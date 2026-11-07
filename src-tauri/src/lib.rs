@@ -10,13 +10,18 @@ use std::time::Duration;
 
 use study_core::time::now_ms;
 use study_core::{
-    DayDetail, DayTotal, Item, Millis, Settings, Snapshot, Store, ThemeMode, TrackView,
+    DayDetail, DayTotal, Item, Millis, Music, Settings, Snapshot, Store, ThemeMode,
 };
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+use tauri::{
+    AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
 
 const STATE_CHANGED: &str = "state-changed";
 const SETTINGS_CHANGED: &str = "settings-changed";
 const HISTORY_CHANGED: &str = "history-changed";
+const SPOTIFY_LOGIN_CLOSED: &str = "spotify-login-closed";
+const SPOTIFY_LOGIN_WINDOW: &str = "spotify-login";
+const SPOTIFY_LOGIN_URL: &str = "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F";
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(30);
 
 struct AppState {
@@ -161,48 +166,90 @@ fn delete_project(app: AppHandle, state: State<'_, AppState>, id: i64) -> CmdRes
     mutate(&app, &state, |store, now| store.delete_project(id, now))
 }
 
-// ---------- Playlist : chaque commande renvoie la playlist à jour ----------
+// ---------- Musique : chaque commande renvoie toute la musique à jour ----------
 
-#[tauri::command]
-fn get_playlist(state: State<'_, AppState>) -> CmdResult<Vec<TrackView>> {
-    let store = state.store.lock().map_err(|e| e.to_string())?;
-    store.playlist().map_err(|e| e.to_string())
+/// Applique une modification de la musique, puis renvoie les playlists et les sons.
+fn change_music(
+    state: &State<'_, AppState>,
+    change: impl FnOnce(&mut Store) -> study_core::Result<()>,
+) -> CmdResult<Music> {
+    let mut store = state.store.lock().map_err(|e| e.to_string())?;
+    change(&mut store).map_err(|e| e.to_string())?;
+    store.music().map_err(|e| e.to_string())
 }
 
-/// Ajoute une vidéo YouTube (titre et chaîne lus par l'interface avec oEmbed).
+#[tauri::command]
+fn get_music(state: State<'_, AppState>) -> CmdResult<Music> {
+    change_music(&state, |_| Ok(()))
+}
+
+#[tauri::command]
+fn create_playlist(state: State<'_, AppState>, name: String) -> CmdResult<Music> {
+    change_music(&state, |store| store.create_playlist(&name, now_ms()).map(|_| ()))
+}
+
+#[tauri::command]
+fn rename_playlist(state: State<'_, AppState>, id: i64, name: String) -> CmdResult<Music> {
+    change_music(&state, |store| store.rename_playlist(id, &name))
+}
+
+/// Supprime une playlist et ses sons.
+#[tauri::command]
+fn delete_playlist(state: State<'_, AppState>, id: i64) -> CmdResult<Music> {
+    change_music(&state, |store| store.delete_playlist(id))
+}
+
+/// Ajoute un son à une liste (`playlist_id` absent : « Mes sons »).
+/// Titre, chaîne et image sont lus par l'interface (oEmbed de YouTube ou de Spotify).
 #[tauri::command]
 fn add_track(
     state: State<'_, AppState>,
-    video_id: String,
+    playlist_id: Option<i64>,
+    uri: String,
     title: String,
     author: String,
-) -> CmdResult<Vec<TrackView>> {
-    let mut store = state.store.lock().map_err(|e| e.to_string())?;
-    store
-        .add_track(&video_id, &title, &author, now_ms())
-        .map_err(|e| e.to_string())?;
-    store.playlist().map_err(|e| e.to_string())
+    thumbnail_url: Option<String>,
+) -> CmdResult<Music> {
+    change_music(&state, |store| {
+        store
+            .add_track(playlist_id, &uri, &title, &author, thumbnail_url.as_deref(), now_ms())
+            .map(|_| ())
+    })
 }
 
 #[tauri::command]
-fn delete_track(state: State<'_, AppState>, id: i64) -> CmdResult<Vec<TrackView>> {
-    let mut store = state.store.lock().map_err(|e| e.to_string())?;
-    store.delete_track(id).map_err(|e| e.to_string())?;
-    store.playlist().map_err(|e| e.to_string())
+fn delete_track(state: State<'_, AppState>, id: i64) -> CmdResult<Music> {
+    change_music(&state, |store| store.delete_track(id))
 }
 
-/// Durée d'une vidéo, apprise par le lecteur.
+/// Durée d'un son, apprise par le lecteur.
 #[tauri::command]
-fn set_track_duration(
-    state: State<'_, AppState>,
-    id: i64,
-    duration_ms: Millis,
-) -> CmdResult<Vec<TrackView>> {
-    let mut store = state.store.lock().map_err(|e| e.to_string())?;
-    store
-        .set_track_duration(id, duration_ms)
+fn set_track_duration(state: State<'_, AppState>, id: i64, duration_ms: Millis) -> CmdResult<Music> {
+    change_music(&state, |store| store.set_track_duration(id, duration_ms))
+}
+
+/// Ouvre la page de connexion de Spotify dans une fenêtre à part. Connecté, le lecteur
+/// Spotify joue les titres en entier (sinon : extraits de 30 s). Cette fenêtre n'a accès
+/// à aucune commande de l'app. À sa fermeture, l'interface recharge le lecteur Spotify.
+#[tauri::command]
+fn open_spotify_login(app: AppHandle) -> CmdResult<()> {
+    if let Some(window) = app.get_webview_window(SPOTIFY_LOGIN_WINDOW) {
+        return window.set_focus().map_err(|e| e.to_string());
+    }
+    let url = SPOTIFY_LOGIN_URL.parse().map_err(|e| format!("{e}"))?;
+    let window = WebviewWindowBuilder::new(&app, SPOTIFY_LOGIN_WINDOW, WebviewUrl::External(url))
+        .title("Connexion à Spotify")
+        .inner_size(480.0, 720.0)
+        .center()
+        .build()
         .map_err(|e| e.to_string())?;
-    store.playlist().map_err(|e| e.to_string())
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if let WindowEvent::Destroyed = event {
+            let _ = handle.emit(SPOTIFY_LOGIN_CLOSED, ());
+        }
+    });
+    Ok(())
 }
 
 /// Totaux des jours entre `from` et `to` inclus ("2026-08-07"), pour la heatmap.
@@ -313,10 +360,14 @@ pub fn run() {
             create_project,
             update_project,
             delete_project,
-            get_playlist,
+            get_music,
+            create_playlist,
+            rename_playlist,
+            delete_playlist,
             add_track,
             delete_track,
             set_track_duration,
+            open_spotify_login,
             get_history,
             get_history_years,
             get_day_detail,

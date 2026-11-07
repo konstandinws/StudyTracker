@@ -58,18 +58,39 @@ pub struct DayDetail {
     pub tasks: Vec<DayTask>,
 }
 
-/// Une vidéo de la playlist.
+/// Un son : une vidéo YouTube, ou un contenu Spotify (titre, album, playlist, podcast…).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackView {
     pub id: i64,
-    /// Identifiant YouTube (11 caractères).
-    pub video_id: String,
+    /// Liste du son : une playlist, ou `None` pour « Mes sons ».
+    pub playlist_id: Option<i64>,
+    /// « youtube:<id> », « spotify:track:<id> », « spotify:album:<id> »…
+    pub uri: String,
     pub title: String,
-    /// Nom de la chaîne.
+    /// Chaîne YouTube (vide pour Spotify, qui ne la donne pas).
     pub author: String,
+    /// Image donnée par la source (Spotify). `None` : déduite de l'URI (YouTube).
+    pub thumbnail_url: Option<String>,
     /// Durée, connue après la première lecture (`None` avant, ou pour un direct).
     pub duration_ms: Option<Millis>,
+}
+
+/// Une playlist créée par l'utilisateur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistView {
+    pub id: i64,
+    pub name: String,
+}
+
+/// Toute la musique : les playlists, et les sons de toutes les listes (« Mes sons » compris).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Music {
+    pub playlists: Vec<PlaylistView>,
+    /// Par liste (« Mes sons » d'abord), dans l'ordre d'ajout.
+    pub tracks: Vec<TrackView>,
 }
 
 /// Réglages de l'utilisateur.

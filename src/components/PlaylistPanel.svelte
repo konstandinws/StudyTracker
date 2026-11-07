@@ -1,25 +1,27 @@
 <script lang="ts">
-  // Onglet Playlist : le lecteur (miniature, temps, barre, commandes), l'ajout d'un
-  // lien YouTube, puis la liste. Cliquer une vidéo la lance.
+  // Onglet Playlist : le lecteur (miniature, temps, barre, commandes, volume), le choix
+  // de la liste (« Mes sons » ou une playlist), l'ajout d'un lien YouTube ou Spotify,
+  // puis les sons de la liste. Cliquer un son le lance.
   import { formatMedia } from '../lib/format';
+  import { subtitleOf, thumbnailOf } from '../lib/music';
   import { player } from '../lib/player.svelte';
-  import { thumbnailUrl } from '../lib/youtube';
   import Icon from './Icon.svelte';
+  import PlaylistPicker from './PlaylistPicker.svelte';
   import VolumeSlider from './VolumeSlider.svelte';
 
   const SKIP_MS = 5000; // flèches ← → sur la barre
 
   let link = $state('');
-  /** Miniatures introuvables : on affiche l'icône à la place. */
+  /** Images introuvables (par URI de son) : on affiche l'icône à la place. */
   let brokenThumbs = $state<Record<string, boolean>>({});
 
-  /** Vidéo affichée : celle en cours, sinon la première de la liste. */
-  const shown = $derived(player.current ?? player.tracks[0] ?? null);
+  const shown = $derived(player.shown);
+  const shownThumb = $derived(shown && !brokenThumbs[shown.uri] ? thumbnailOf(shown) : null);
   const progress = $derived(
     player.durationMs > 0 ? Math.min(1, player.timeMs / player.durationMs) : 0,
   );
   const label = $derived.by(() => {
-    if (!shown) return 'Playlist vide';
+    if (!shown) return 'Liste vide';
     if (player.status === 'loading') return 'Chargement…';
     if (player.status === 'playing') return 'En cours';
     if (player.status === 'paused') return 'En pause';
@@ -29,6 +31,8 @@
   const volumeIcon = $derived(
     player.volume === 0 ? 'volume-off' : player.volume < 50 ? 'volume-low' : 'volume',
   );
+  const noVolumeHint = 'Spotify ne permet pas de régler le volume depuis l’app : utilise celui de Windows.';
+  const listName = $derived(player.list?.name ?? 'Mes sons');
 
   async function add(event: SubmitEvent) {
     event.preventDefault();
@@ -48,14 +52,14 @@
     }
   }
 
-  /** Clic sur une vidéo de la liste : la lance (ou met en pause / reprend si c'est celle en cours). */
+  /** Clic sur un son de la liste : le lance (ou met en pause / reprend si c'est celui en cours). */
   function choose(id: number) {
     if (id === player.currentId && player.status !== 'idle') player.toggle();
     else player.playTrack(id);
   }
 
-  function thumbBroken(videoId: string) {
-    brokenThumbs[videoId] = true;
+  function thumbBroken(uri: string) {
+    brokenThumbs[uri] = true;
   }
 </script>
 
@@ -64,14 +68,16 @@
     <div class="top">
       <div class="art">
         <Icon name="music" size={26} />
-        {#if shown && !brokenThumbs[shown.videoId]}
-          <img src={thumbnailUrl(shown.videoId)} alt="" onerror={() => thumbBroken(shown.videoId)} />
+        {#if shown && shownThumb}
+          <img src={shownThumb} alt="" onerror={() => thumbBroken(shown.uri)} />
         {/if}
       </div>
       <div class="info">
         <span class="label" class:on={player.status === 'playing'}>{label}</span>
-        <span class="title">{shown?.title ?? 'Aucune vidéo'}</span>
-        <span class="author">{shown ? shown.author : 'Colle un lien YouTube ci-dessous.'}</span>
+        <span class="title">{shown?.title ?? 'Aucun son'}</span>
+        <span class="author">
+          {shown ? subtitleOf(shown) : 'Colle un lien YouTube ou Spotify ci-dessous.'}
+        </span>
         {#if player.error}
           <span class="error" role="alert">{player.error}</span>
         {/if}
@@ -86,7 +92,7 @@
         class:ready={player.durationMs > 0 && player.status !== 'idle'}
         role="slider"
         tabindex="0"
-        aria-label="Position dans la vidéo"
+        aria-label="Position dans le son"
         aria-valuemin={0}
         aria-valuemax={Math.round(player.durationMs / 1000)}
         aria-valuenow={Math.round(player.timeMs / 1000)}
@@ -108,16 +114,16 @@
         <button
           class="skip"
           onclick={player.previous}
-          disabled={player.tracks.length === 0}
-          title="Précédente"
-          aria-label="Vidéo précédente"
+          disabled={!shown}
+          title="Précédent"
+          aria-label="Son précédent"
         >
           <Icon name="skip-back" size={18} />
         </button>
         <button
           class="play"
           onclick={player.toggle}
-          disabled={player.tracks.length === 0}
+          disabled={!shown}
           title={playLabel}
           aria-label={playLabel}
         >
@@ -126,18 +132,28 @@
         <button
           class="skip"
           onclick={player.next}
-          disabled={player.tracks.length === 0}
-          title="Suivante"
-          aria-label="Vidéo suivante"
+          disabled={!shown}
+          title="Suivant"
+          aria-label="Son suivant"
         >
           <Icon name="skip-forward" size={18} />
         </button>
       </div>
-      <div class="volume" onwheel={player.wheelVolume}>
+      <div
+        class="volume"
+        class:off={!player.canSetVolume}
+        title={player.canSetVolume ? undefined : noVolumeHint}
+        onwheel={player.wheelVolume}
+      >
         <button
           class="mute"
           onclick={player.toggleMute}
-          title={player.volume === 0 ? 'Remettre le son' : 'Couper le son'}
+          disabled={!player.canSetVolume}
+          title={player.canSetVolume
+            ? player.volume === 0
+              ? 'Remettre le son'
+              : 'Couper le son'
+            : noVolumeHint}
           aria-label={player.volume === 0 ? 'Remettre le son' : 'Couper le son'}
         >
           <Icon name={volumeIcon} size={18} />
@@ -145,44 +161,58 @@
         <VolumeSlider />
       </div>
     </div>
+
+    {#if player.preview}
+      <p class="preview">
+        Extrait de 30 s : Spotify ne joue les titres en entier que si tu es connecté.
+        <button class="link" onclick={player.openSpotifyLogin}>Se connecter à Spotify</button>
+      </p>
+    {/if}
   </section>
+
+  <PlaylistPicker />
 
   <form class="add" onsubmit={add}>
     <input
       bind:value={link}
       oninput={() => (player.addError = null)}
-      placeholder={player.adding ? 'Ajout…' : '+ Coller un lien YouTube, puis Entrée'}
+      placeholder={player.adding ? 'Ajout…' : `+ Ajouter un lien YouTube ou Spotify à « ${listName} »`}
       disabled={player.adding}
       autocomplete="off"
       spellcheck="false"
-      aria-label="Lien d'une vidéo YouTube"
+      aria-label="Lien YouTube ou Spotify à ajouter"
     />
   </form>
   {#if player.addError}
     <p class="add-error" role="alert">{player.addError}</p>
   {/if}
 
-  <h2 class="label">Playlist{player.tracks.length > 0 ? ` · ${player.tracks.length}` : ''}</h2>
-  {#if player.tracks.length > 0}
+  <div class="list-head">
+    <h2 class="label">
+      {listName}{player.listTracks.length > 0 ? ` · ${player.listTracks.length}` : ''}
+    </h2>
+    {#if player.listTracks.length > 0}
+      <button class="play-list" onclick={() => player.playList(player.listId)}>
+        <Icon name="play" size={11} /> Tout lire
+      </button>
+    {/if}
+  </div>
+  {#if player.listTracks.length > 0}
     <ul class="list">
-      {#each player.tracks as track (track.id)}
+      {#each player.listTracks as track (track.id)}
         {@const isCurrent = track.id === player.currentId}
+        {@const thumb = brokenThumbs[track.uri] ? null : thumbnailOf(track)}
         <li class="track" class:current={isCurrent} class:live={isCurrent && player.playing}>
           <button class="row" onclick={() => choose(track.id)} title="Lire « {track.title} »">
             <span class="thumb">
               <Icon name="music" size={14} />
-              {#if !brokenThumbs[track.videoId]}
-                <img
-                  src={thumbnailUrl(track.videoId)}
-                  alt=""
-                  loading="lazy"
-                  onerror={() => thumbBroken(track.videoId)}
-                />
+              {#if thumb}
+                <img src={thumb} alt="" loading="lazy" onerror={() => thumbBroken(track.uri)} />
               {/if}
             </span>
             <span class="text">
               <span class="track-title">{track.title}</span>
-              <span class="track-author">{track.author}</span>
+              <span class="track-author">{subtitleOf(track)}</span>
             </span>
             <span class="duration">
               {track.durationMs !== null ? formatMedia(track.durationMs) : ''}
@@ -191,8 +221,8 @@
           <button
             class="delete"
             onclick={() => player.remove(track.id)}
-            title="Retirer de la playlist"
-            aria-label="Retirer « {track.title} » de la playlist"
+            title="Retirer de la liste"
+            aria-label="Retirer « {track.title} » de la liste"
           >
             <Icon name="close" size={13} />
           </button>
@@ -201,7 +231,8 @@
     </ul>
   {:else}
     <p class="empty">
-      Colle le lien d'une vidéo YouTube (youtube.com/watch?v=…, youtu.be/…) : elle s'ajoute ici.
+      Colle le lien d'une vidéo YouTube, ou d'un titre, album, playlist ou podcast Spotify :
+      il s'ajoute à cette liste.
     </p>
   {/if}
 </div>
@@ -387,7 +418,63 @@
     color: var(--muted);
   }
 
-  .mute:hover {
+  .mute:hover:not(:disabled) {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  /* Spotify : le volume ne se règle pas depuis l'app. */
+  .volume.off {
+    opacity: 0.45;
+  }
+
+  .preview {
+    margin: 0;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+
+  .link {
+    color: var(--text);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .link:hover {
+    color: var(--live);
+  }
+
+  .list-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 24px;
+  }
+
+  .list-head .label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .play-list {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .play-list:hover {
     background: var(--surface-2);
     color: var(--text);
   }

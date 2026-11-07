@@ -11,6 +11,7 @@
   max="100"
   step="1"
   value={player.volume}
+  disabled={!player.canSetVolume}
   oninput={(event) => player.setVolume(Number(event.currentTarget.value))}
   style:width="{width}px"
   style:--level="{player.volume}%"
@@ -47,6 +48,10 @@
     margin-top: -4px;
     border-radius: 50%;
     background: var(--accent);
+  }
+
+  input:disabled {
+    cursor: default;
   }
 
   input:focus-visible {

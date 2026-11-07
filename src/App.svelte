@@ -3,7 +3,7 @@
   import { tracker } from './lib/tracker.svelte';
   import FullView from './components/FullView.svelte';
   import MiniView from './components/MiniView.svelte';
-  import YouTubeHost from './components/YouTubeHost.svelte';
+  import MusicHost from './components/MusicHost.svelte';
 
   onMount(() => {
     tracker.init();
@@ -29,4 +29,4 @@
 {/if}
 
 <!-- en dehors des vues : la musique continue en mode mini -->
-<YouTubeHost />
+<MusicHost />

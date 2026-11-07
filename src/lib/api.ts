@@ -1,7 +1,7 @@
 // Appels vers le cœur Rust. Chaque commande renvoie le nouvel état complet.
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { DayDetail, DayTotal, Item, Settings, Snapshot, ThemeMode, TrackView } from './types';
+import type { DayDetail, DayTotal, Item, Music, Settings, Snapshot, ThemeMode } from './types';
 
 export const api = {
   getState: () => invoke<Snapshot>('get_state'),
@@ -32,13 +32,28 @@ export const api = {
   /** Supprime le projet et ses tâches (leur temps reste dans l'historique). */
   deleteProject: (id: number) => invoke<Snapshot>('delete_project', { id }),
 
-  // Playlist : chaque commande renvoie la playlist à jour.
-  getPlaylist: () => invoke<TrackView[]>('get_playlist'),
-  addTrack: (videoId: string, title: string, author: string) =>
-    invoke<TrackView[]>('add_track', { videoId, title, author }),
-  deleteTrack: (id: number) => invoke<TrackView[]>('delete_track', { id }),
+  // Musique : chaque commande renvoie toute la musique à jour (playlists et sons).
+  getMusic: () => invoke<Music>('get_music'),
+  createPlaylist: (name: string) => invoke<Music>('create_playlist', { name }),
+  renamePlaylist: (id: number, name: string) => invoke<Music>('rename_playlist', { id, name }),
+  /** Supprime la playlist et ses sons. */
+  deletePlaylist: (id: number) => invoke<Music>('delete_playlist', { id }),
+  /** `playlistId` null : « Mes sons ». */
+  addTrack: (
+    playlistId: number | null,
+    uri: string,
+    title: string,
+    author: string,
+    thumbnailUrl: string | null,
+  ) => invoke<Music>('add_track', { playlistId, uri, title, author, thumbnailUrl }),
+  deleteTrack: (id: number) => invoke<Music>('delete_track', { id }),
   setTrackDuration: (id: number, durationMs: number) =>
-    invoke<TrackView[]>('set_track_duration', { id, durationMs }),
+    invoke<Music>('set_track_duration', { id, durationMs }),
+  /** Fenêtre de connexion à Spotify (titres en entier au lieu d'extraits de 30 s). */
+  openSpotifyLogin: () => invoke<void>('open_spotify_login'),
+  /** La fenêtre de connexion à Spotify vient d'être fermée. */
+  onSpotifyLoginClosed: (handler: () => void): Promise<UnlistenFn> =>
+    listen('spotify-login-closed', () => handler()),
 
   /** `music` : la playlist n'est pas vide, le mode mini montre aussi la musique (fenêtre plus haute). */
   setMiniMode: (on: boolean, music: boolean) => invoke<void>('set_mini_mode', { on, music }),

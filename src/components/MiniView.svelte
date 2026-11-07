@@ -4,7 +4,7 @@
   import { player } from '../lib/player.svelte';
   import { tracker } from '../lib/tracker.svelte';
   import { formatClock, formatMedia } from '../lib/format';
-  import { thumbnailUrl } from '../lib/youtube';
+  import { thumbnailOf } from '../lib/music';
   import Icon from './Icon.svelte';
   import Marquee from './Marquee.svelte';
   import VolumeSlider from './VolumeSlider.svelte';
@@ -12,13 +12,14 @@
   const current = $derived(tracker.currentTask);
 
   // ---------- Musique (sous le chrono, si la playlist n'est pas vide) ----------
-  const hasMusic = $derived(player.tracks.length > 0);
-  /** Vidéo affichée : celle en cours, sinon la première de la playlist. */
-  const track = $derived(player.current ?? player.tracks[0] ?? null);
+  /** Son montré : celui en cours, sinon le premier de la liste choisie dans l'onglet Playlist. */
+  const track = $derived(player.shown);
+  const hasMusic = $derived(track !== null);
   const progress = $derived(
     player.durationMs > 0 ? Math.min(1, player.timeMs / player.durationMs) : 0,
   );
   let brokenThumb = $state<string | null>(null);
+  const thumb = $derived(track && brokenThumb !== track.uri ? thumbnailOf(track) : null);
 
   // La fenêtre mini grandit (ou rétrécit) quand la musique apparaît (ou disparaît).
   $effect(() => {
@@ -87,18 +88,14 @@
     <div class="music" class:on={player.status === 'playing'}>
       <span class="thumb">
         <Icon name="music" size={13} />
-        {#if brokenThumb !== track.videoId}
-          <img
-            src={thumbnailUrl(track.videoId)}
-            alt=""
-            onerror={() => (brokenThumb = track.videoId)}
-          />
+        {#if thumb}
+          <img src={thumb} alt="" onerror={() => (brokenThumb = track.uri)} />
         {/if}
       </span>
       <div class="music-main">
         <span class="music-title"><Marquee text={track.title} /></span>
         <div class="music-controls">
-          <button onclick={player.previous} title="Précédente" aria-label="Vidéo précédente">
+          <button onclick={player.previous} title="Précédent" aria-label="Son précédent">
             <Icon name="skip-back" size={13} />
           </button>
           <button
@@ -109,18 +106,23 @@
           >
             <Icon name={player.playing ? 'pause' : 'play'} size={12} />
           </button>
-          <button onclick={player.next} title="Suivante" aria-label="Vidéo suivante">
+          <button onclick={player.next} title="Suivant" aria-label="Son suivant">
             <Icon name="skip-forward" size={13} />
           </button>
           <!-- Volume : au survol (ou au clavier), le curseur prend la place du temps ; molette aussi. -->
-          <div class="vol" onwheel={player.wheelVolume}>
+          <div class="vol" class:off={!player.canSetVolume} onwheel={player.wheelVolume}>
             <span class="music-time">
               {#if player.live}En direct{:else}{formatMedia(player.timeMs)}{/if}
             </span>
             <span class="vol-slider"><VolumeSlider width={46} /></span>
             <button
               onclick={player.toggleMute}
-              title={player.volume === 0 ? 'Remettre le son' : `Volume : ${player.volume} %`}
+              disabled={!player.canSetVolume}
+              title={!player.canSetVolume
+                ? 'Spotify : règle le volume dans Windows'
+                : player.volume === 0
+                  ? 'Remettre le son'
+                  : `Volume : ${player.volume} %`}
               aria-label={player.volume === 0 ? 'Remettre le son' : 'Couper le son'}
             >
               <Icon name={player.volume === 0 ? 'volume-off' : player.volume < 50 ? 'volume-low' : 'volume'} size={14} />
@@ -326,6 +328,11 @@
     font-variant-numeric: tabular-nums;
     color: var(--muted);
     white-space: nowrap;
+  }
+
+  /* Spotify : le volume ne se règle pas depuis l'app. */
+  .vol.off button {
+    opacity: 0.45;
   }
 
   .vol-slider {

@@ -19,7 +19,11 @@
     | 'music'
     | 'volume'
     | 'volume-low'
-    | 'volume-off';
+    | 'volume-off'
+    | 'chevron-down'
+    | 'plus'
+    | 'pencil'
+    | 'trash';
 
   let { name, size = 16 }: { name: Name; size?: number } = $props();
 </script>
@@ -99,6 +103,15 @@
         <path d="M17.8 6.5a8 8 0 0 1 0 11" />
       {/if}
     {/if}
+  {:else if name === 'chevron-down'}
+    <path d="M6 9.5l6 6 6-6" />
+  {:else if name === 'plus'}
+    <path d="M12 5v14M5 12h14" />
+  {:else if name === 'pencil'}
+    <path d="M4 20h4L19 9l-4-4L4 16z" />
+    <path d="M13.5 6.5l4 4" />
+  {:else if name === 'trash'}
+    <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12.5A1.5 1.5 0 0 0 8.5 21h7a1.5 1.5 0 0 0 1.5-1.5L18 7M9 7V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V7" />
   {:else if name === 'more'}
     {#each [6, 12, 18] as x (x)}
       <circle cx={x} cy="12" r="1.6" fill="currentColor" stroke="none" />

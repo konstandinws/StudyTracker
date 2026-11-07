@@ -47,16 +47,32 @@ export interface DayDetail {
   tasks: DayTask[];
 }
 
-/** Une vidéo de la playlist. */
+/** Un son : une vidéo YouTube, ou un contenu Spotify (titre, album, playlist, podcast…). */
 export interface TrackView {
   id: number;
-  /** Identifiant YouTube (11 caractères). */
-  videoId: string;
+  /** Liste du son : une playlist, ou null pour « Mes sons ». */
+  playlistId: number | null;
+  /** "youtube:<id>", "spotify:track:<id>", "spotify:album:<id>"… */
+  uri: string;
   title: string;
-  /** Nom de la chaîne. */
+  /** Chaîne YouTube (vide pour Spotify). */
   author: string;
+  /** Image donnée par la source (Spotify). null : déduite de l'URI (YouTube). */
+  thumbnailUrl: string | null;
   /** Durée, connue après la première lecture (null avant, ou pour un direct). */
   durationMs: number | null;
+}
+
+/** Une playlist créée par l'utilisateur. */
+export interface PlaylistView {
+  id: number;
+  name: string;
+}
+
+/** Toute la musique : les playlists et les sons de toutes les listes. */
+export interface Music {
+  playlists: PlaylistView[];
+  tracks: TrackView[];
 }
 
 /** "system" suit le réglage de Windows. */

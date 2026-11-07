@@ -119,6 +119,35 @@ const MIGRATIONS: &[&str] = &[
         added_at    INTEGER NOT NULL
     );
     "#,
+    // v8 : plusieurs playlists, et des sons Spotify en plus de YouTube.
+    // Un son est désigné par une URI (« youtube:<id> », « spotify:track:<id> »…).
+    // playlist_id NULL : « Mes sons », la liste de départ.
+    r#"
+    CREATE TABLE playlists (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT    NOT NULL,
+        position   INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE tracks_v8 (
+        id            INTEGER PRIMARY KEY,
+        playlist_id   INTEGER REFERENCES playlists(id) ON DELETE CASCADE,
+        uri           TEXT    NOT NULL,
+        title         TEXT    NOT NULL,
+        author        TEXT    NOT NULL DEFAULT '',
+        thumbnail_url TEXT,                -- NULL : déduite de l'URI (YouTube)
+        duration_ms   INTEGER,             -- connue après la première lecture
+        position      INTEGER NOT NULL,
+        added_at      INTEGER NOT NULL
+    );
+    INSERT INTO tracks_v8 (id, uri, title, author, duration_ms, position, added_at)
+        SELECT id, 'youtube:' || video_id, title, author, duration_ms, position, added_at
+        FROM tracks;
+    DROP TABLE tracks;
+    ALTER TABLE tracks_v8 RENAME TO tracks;
+    CREATE INDEX tracks_by_playlist ON tracks (playlist_id, position);
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {

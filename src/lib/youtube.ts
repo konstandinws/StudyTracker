@@ -1,5 +1,6 @@
 // YouTube : lire un lien, récupérer le titre (oEmbed), charger le lecteur officiel
 // (IFrame Player API). Aucune clé d'API nécessaire.
+import type { Engine, EngineListener } from './music';
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 
@@ -142,5 +143,131 @@ export function playerErrorText(code: number): string {
       return 'YouTube refuse la lecture dans cette fenêtre (configuration du lecteur).';
     default:
       return `Lecture impossible (erreur YouTube ${code}).`;
+  }
+}
+
+// ---------- Lecteur YouTube pour l'app ----------
+
+const POLL_MS = 250; // fréquence à laquelle on relit la position
+
+/** Le lecteur officiel YouTube, piloté par l'app (voir `Engine` dans music.ts). */
+export class YouTubeEngine implements Engine {
+  readonly canSetVolume = true;
+  private yt: YTPlayer | null = null;
+  private creating: Promise<void> | null = null;
+  /** Vidéo chargée (null après stop). */
+  private loaded: string | null = null;
+  private volume = 100;
+
+  constructor(
+    private container: HTMLElement,
+    private listener: EngineListener,
+  ) {}
+
+  async load(videoId: string) {
+    if (!this.yt) {
+      this.creating ??= this.create(videoId).catch((error) => {
+        this.creating = null; // on pourra réessayer
+        throw error;
+      });
+      await this.creating;
+      if (this.loaded === videoId) return; // créé avec cette vidéo : elle démarre seule
+    }
+    this.yt!.loadVideoById(videoId);
+    this.loaded = videoId;
+  }
+
+  play() {
+    this.yt?.playVideo();
+  }
+
+  pause() {
+    this.yt?.pauseVideo();
+  }
+
+  stop() {
+    this.yt?.stopVideo();
+    this.loaded = null;
+  }
+
+  seekTo(ms: number) {
+    this.yt?.seekTo(ms / 1000, true);
+  }
+
+  setVolume(volume: number) {
+    this.volume = volume;
+    if (!this.yt) return;
+    this.yt.setVolume(volume);
+    if (volume > 0) this.yt.unMute();
+  }
+
+  reset() {
+    // rien à faire : le lecteur YouTube n'a pas de session à recharger
+  }
+
+  private async create(videoId: string) {
+    const YT = await loadYouTubeApi();
+    await new Promise<void>((resolve) => {
+      // Le lecteur remplace l'élément donné : on lui en donne un à lui.
+      const target = document.createElement('div');
+      this.container.replaceChildren(target);
+      new YT.Player(target, {
+        width: 200,
+        height: 200,
+        videoId,
+        playerVars: {
+          autoplay: 1,
+          controls: 0,
+          disablekb: 1,
+          fs: 0,
+          iv_load_policy: 3,
+          playsinline: 1,
+          rel: 0,
+          origin: window.location.origin,
+        },
+        events: {
+          onReady: (event) => {
+            this.yt = event.target;
+            this.loaded = videoId;
+            this.setVolume(this.volume);
+            setInterval(() => this.report(), POLL_MS);
+            resolve();
+          },
+          onStateChange: (event) => this.onState(event.data),
+          onError: (event) => this.listener.onError(this, playerErrorText(event.data)),
+        },
+      });
+    });
+  }
+
+  /** Position, durée, direct ou pas. */
+  private report() {
+    if (!this.yt || !this.loaded) return;
+    this.listener.onTime(
+      this,
+      this.yt.getCurrentTime() * 1000,
+      this.yt.getDuration() * 1000,
+      this.yt.getVideoData?.()?.isLive ?? false,
+    );
+  }
+
+  private onState(state: number) {
+    if (!this.loaded) return; // arrêté
+    switch (state) {
+      case YT_STATE.PLAYING:
+        this.report();
+        this.listener.onPlaying(this);
+        break;
+      case YT_STATE.PAUSED:
+        this.report();
+        this.listener.onPaused(this);
+        break;
+      case YT_STATE.BUFFERING:
+        this.listener.onBuffering(this);
+        break;
+      case YT_STATE.ENDED:
+        this.listener.onEnded(this);
+        break;
+    }
   }
 }

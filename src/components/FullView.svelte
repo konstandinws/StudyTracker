@@ -52,7 +52,7 @@
       </button>
       <button
         class="icon-btn"
-        onclick={() => tracker.setMini(true, player.tracks.length > 0)}
+        onclick={() => tracker.setMini(true, player.shown !== null)}
         title="Mode mini"
         aria-label="Passer en mode mini"
       >
