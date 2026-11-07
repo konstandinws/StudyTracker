@@ -18,6 +18,15 @@ pub enum Error {
     #[error("le nom du projet est vide")]
     EmptyProjectName,
 
+    #[error("lien YouTube invalide ({0})")]
+    InvalidVideoId(String),
+
+    #[error("cette vidéo est déjà dans la playlist")]
+    TrackExists,
+
+    #[error("vidéo introuvable dans la playlist (id {0})")]
+    TrackNotFound(i64),
+
     #[error("jour invalide : {0} (format attendu : AAAA-MM-JJ)")]
     InvalidDay(String),
 }

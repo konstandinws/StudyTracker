@@ -3,6 +3,7 @@
   import { tracker } from './lib/tracker.svelte';
   import FullView from './components/FullView.svelte';
   import MiniView from './components/MiniView.svelte';
+  import YouTubeHost from './components/YouTubeHost.svelte';
 
   onMount(() => {
     tracker.init();
@@ -26,3 +27,6 @@
 {:else}
   <FullView />
 {/if}
+
+<!-- en dehors des vues : la musique continue en mode mini -->
+<YouTubeHost />

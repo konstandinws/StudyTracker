@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { player } from '../lib/player.svelte';
   import { tracker } from '../lib/tracker.svelte';
   import HistoryPanel from './HistoryPanel.svelte';
   import Icon from './Icon.svelte';
+  import PlaylistPanel from './PlaylistPanel.svelte';
   import ProjectDialog from './ProjectDialog.svelte';
   import ProjectsPanel from './ProjectsPanel.svelte';
   import TimerPanel from './TimerPanel.svelte';
@@ -26,6 +28,13 @@
       </button>
       <button
         class="tab"
+        aria-pressed={tracker.view === 'playlist'}
+        onclick={() => (tracker.view = 'playlist')}
+      >
+        Playlist
+      </button>
+      <button
+        class="tab"
         aria-pressed={tracker.view === 'history'}
         onclick={() => (tracker.view = 'history')}
       >
@@ -43,7 +52,7 @@
       </button>
       <button
         class="icon-btn"
-        onclick={() => tracker.setMini(true)}
+        onclick={() => tracker.setMini(true, player.tracks.length > 0)}
         title="Mode mini"
         aria-label="Passer en mode mini"
       >
@@ -56,6 +65,8 @@
     <TimerPanel />
   {:else if tracker.view === 'projects'}
     <ProjectsPanel />
+  {:else if tracker.view === 'playlist'}
+    <PlaylistPanel />
   {:else}
     <HistoryPanel />
   {/if}

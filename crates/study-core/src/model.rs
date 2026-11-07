@@ -58,6 +58,20 @@ pub struct DayDetail {
     pub tasks: Vec<DayTask>,
 }
 
+/// Une vidéo de la playlist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackView {
+    pub id: i64,
+    /// Identifiant YouTube (11 caractères).
+    pub video_id: String,
+    pub title: String,
+    /// Nom de la chaîne.
+    pub author: String,
+    /// Durée, connue après la première lecture (`None` avant, ou pour un direct).
+    pub duration_ms: Option<Millis>,
+}
+
 /// Réglages de l'utilisateur.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

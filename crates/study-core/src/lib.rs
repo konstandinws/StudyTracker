@@ -7,6 +7,7 @@
 mod error;
 mod history;
 mod model;
+mod playlist;
 mod schema;
 mod store;
 pub mod time;
@@ -14,6 +15,7 @@ pub mod time;
 pub use error::{Error, Result};
 pub use model::{
     DayDetail, DayTask, DayTotal, Item, ProjectView, Settings, Snapshot, TaskView, ThemeMode,
+    TrackView,
 };
 pub use store::Store;
 pub use time::Millis;

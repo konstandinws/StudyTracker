@@ -13,7 +13,13 @@
     | 'folder'
     | 'folder-open'
     | 'folder-plus'
-    | 'more';
+    | 'more'
+    | 'skip-back'
+    | 'skip-forward'
+    | 'music'
+    | 'volume'
+    | 'volume-low'
+    | 'volume-off';
 
   let { name, size = 16 }: { name: Name; size?: number } = $props();
 </script>
@@ -73,6 +79,26 @@
     <path
       d="M3 17.5l2.6-5.3A2 2 0 0 1 7.4 11h13.1a1.3 1.3 0 0 1 1.2 1.8l-2.4 5.6A2.5 2.5 0 0 1 17 20H5.5A2.5 2.5 0 0 1 3 17.5z"
     />
+  {:else if name === 'skip-back'}
+    <path d="M18 5.5v13L8.5 12z" fill="currentColor" stroke="none" />
+    <rect x="5" y="5.5" width="2.6" height="13" rx="1" fill="currentColor" stroke="none" />
+  {:else if name === 'skip-forward'}
+    <path d="M6 5.5v13l9.5-6.5z" fill="currentColor" stroke="none" />
+    <rect x="16.4" y="5.5" width="2.6" height="13" rx="1" fill="currentColor" stroke="none" />
+  {:else if name === 'music'}
+    <path d="M9 17.5V6l10-2v11.5" />
+    <circle cx="6.5" cy="17.5" r="2.5" />
+    <circle cx="16.5" cy="15.5" r="2.5" />
+  {:else if name === 'volume' || name === 'volume-low' || name === 'volume-off'}
+    <path d="M3.5 9.5h3.2L11.5 5.5v13l-4.8-4H3.5z" fill="currentColor" stroke="none" />
+    {#if name === 'volume-off'}
+      <path d="M15.5 9.5l5 5M20.5 9.5l-5 5" />
+    {:else}
+      <path d="M15 9.2a4 4 0 0 1 0 5.6" />
+      {#if name === 'volume'}
+        <path d="M17.8 6.5a8 8 0 0 1 0 11" />
+      {/if}
+    {/if}
   {:else if name === 'more'}
     {#each [6, 12, 18] as x (x)}
       <circle cx={x} cy="12" r="1.6" fill="currentColor" stroke="none" />

@@ -47,6 +47,18 @@ export interface DayDetail {
   tasks: DayTask[];
 }
 
+/** Une vidéo de la playlist. */
+export interface TrackView {
+  id: number;
+  /** Identifiant YouTube (11 caractères). */
+  videoId: string;
+  title: string;
+  /** Nom de la chaîne. */
+  author: string;
+  /** Durée, connue après la première lecture (null avant, ou pour un direct). */
+  durationMs: number | null;
+}
+
 /** "system" suit le réglage de Windows. */
 export type ThemeMode = 'system' | 'light' | 'dark';
 

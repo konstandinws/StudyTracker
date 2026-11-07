@@ -9,7 +9,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use study_core::time::now_ms;
-use study_core::{DayDetail, DayTotal, Item, Millis, Settings, Snapshot, Store, ThemeMode};
+use study_core::{
+    DayDetail, DayTotal, Item, Millis, Settings, Snapshot, Store, ThemeMode, TrackView,
+};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 const STATE_CHANGED: &str = "state-changed";
@@ -159,6 +161,50 @@ fn delete_project(app: AppHandle, state: State<'_, AppState>, id: i64) -> CmdRes
     mutate(&app, &state, |store, now| store.delete_project(id, now))
 }
 
+// ---------- Playlist : chaque commande renvoie la playlist à jour ----------
+
+#[tauri::command]
+fn get_playlist(state: State<'_, AppState>) -> CmdResult<Vec<TrackView>> {
+    let store = state.store.lock().map_err(|e| e.to_string())?;
+    store.playlist().map_err(|e| e.to_string())
+}
+
+/// Ajoute une vidéo YouTube (titre et chaîne lus par l'interface avec oEmbed).
+#[tauri::command]
+fn add_track(
+    state: State<'_, AppState>,
+    video_id: String,
+    title: String,
+    author: String,
+) -> CmdResult<Vec<TrackView>> {
+    let mut store = state.store.lock().map_err(|e| e.to_string())?;
+    store
+        .add_track(&video_id, &title, &author, now_ms())
+        .map_err(|e| e.to_string())?;
+    store.playlist().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_track(state: State<'_, AppState>, id: i64) -> CmdResult<Vec<TrackView>> {
+    let mut store = state.store.lock().map_err(|e| e.to_string())?;
+    store.delete_track(id).map_err(|e| e.to_string())?;
+    store.playlist().map_err(|e| e.to_string())
+}
+
+/// Durée d'une vidéo, apprise par le lecteur.
+#[tauri::command]
+fn set_track_duration(
+    state: State<'_, AppState>,
+    id: i64,
+    duration_ms: Millis,
+) -> CmdResult<Vec<TrackView>> {
+    let mut store = state.store.lock().map_err(|e| e.to_string())?;
+    store
+        .set_track_duration(id, duration_ms)
+        .map_err(|e| e.to_string())?;
+    store.playlist().map_err(|e| e.to_string())
+}
+
 /// Totaux des jours entre `from` et `to` inclus ("2026-08-07"), pour la heatmap.
 #[tauri::command]
 fn get_history(state: State<'_, AppState>, from: String, to: String) -> CmdResult<Vec<DayTotal>> {
@@ -267,12 +313,17 @@ pub fn run() {
             create_project,
             update_project,
             delete_project,
+            get_playlist,
+            add_track,
+            delete_track,
+            set_track_duration,
             get_history,
             get_history_years,
             get_day_detail,
             get_settings,
             set_theme,
             window::set_mini_mode,
+            window::set_mini_music,
             window::get_mini_mode,
         ])
         .build(tauri::generate_context!())

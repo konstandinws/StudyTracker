@@ -107,6 +107,18 @@ const MIGRATIONS: &[&str] = &[
         WHERE id IN (SELECT id FROM new_positions WHERE kind = 'task');
     DROP TABLE new_positions;
     "#,
+    // v7 : playlist de vidéos YouTube
+    r#"
+    CREATE TABLE tracks (
+        id          INTEGER PRIMARY KEY,
+        video_id    TEXT    NOT NULL UNIQUE,   -- identifiant YouTube (11 caractères)
+        title       TEXT    NOT NULL,
+        author      TEXT    NOT NULL DEFAULT '',
+        duration_ms INTEGER,                   -- connue après la première lecture
+        position    INTEGER NOT NULL,
+        added_at    INTEGER NOT NULL
+    );
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {

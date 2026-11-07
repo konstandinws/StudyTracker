@@ -8,6 +8,15 @@ export function formatClock(ms: number): string {
   return `${pad(hours)}:${pad(minutes)}:${pad(total % 60)}`;
 }
 
+/** Position dans une vidéo : 83 000 ms → "1:23", 3 723 000 ms → "1:02:03". */
+export function formatMedia(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = pad(total % 60);
+  return hours > 0 ? `${hours}:${pad(minutes)}:${seconds}` : `${minutes}:${seconds}`;
+}
+
 /** 1 heure ou plus → "1h24", "5h04" ; moins d'une heure → "20m", "34m". */
 export function formatHm(ms: number): string {
   const totalMinutes = Math.max(0, Math.floor(ms / 60_000));

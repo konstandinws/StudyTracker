@@ -1,7 +1,7 @@
 // Appels vers le cœur Rust. Chaque commande renvoie le nouvel état complet.
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { DayDetail, DayTotal, Item, Settings, Snapshot, ThemeMode } from './types';
+import type { DayDetail, DayTotal, Item, Settings, Snapshot, ThemeMode, TrackView } from './types';
 
 export const api = {
   getState: () => invoke<Snapshot>('get_state'),
@@ -32,7 +32,17 @@ export const api = {
   /** Supprime le projet et ses tâches (leur temps reste dans l'historique). */
   deleteProject: (id: number) => invoke<Snapshot>('delete_project', { id }),
 
-  setMiniMode: (on: boolean) => invoke<void>('set_mini_mode', { on }),
+  // Playlist : chaque commande renvoie la playlist à jour.
+  getPlaylist: () => invoke<TrackView[]>('get_playlist'),
+  addTrack: (videoId: string, title: string, author: string) =>
+    invoke<TrackView[]>('add_track', { videoId, title, author }),
+  deleteTrack: (id: number) => invoke<TrackView[]>('delete_track', { id }),
+  setTrackDuration: (id: number, durationMs: number) =>
+    invoke<TrackView[]>('set_track_duration', { id, durationMs }),
+
+  /** `music` : la playlist n'est pas vide, le mode mini montre aussi la musique (fenêtre plus haute). */
+  setMiniMode: (on: boolean, music: boolean) => invoke<void>('set_mini_mode', { on, music }),
+  setMiniMusic: (music: boolean) => invoke<void>('set_mini_music', { music }),
   getMiniMode: () => invoke<boolean>('get_mini_mode'),
 
   /** Totaux des jours entre `from` et `to` inclus ("2026-08-07"). */

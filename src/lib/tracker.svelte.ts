@@ -19,7 +19,7 @@ class Tracker {
   error = $state<string | null>(null);
 
   /** Onglet affiché dans la grande fenêtre. */
-  view = $state<'timer' | 'projects' | 'history'>('timer');
+  view = $state<'timer' | 'projects' | 'playlist' | 'history'>('timer');
   /** Fenêtre de projet ouverte : 'new' pour en créer un, ou l'id du projet affiché. */
   projectDialog = $state<'new' | number | null>(null);
   /** Projets dont le dossier est ouvert dans la liste des tâches. */
@@ -253,12 +253,13 @@ class Tracker {
 
   private switchingMini = false;
 
-  setMini = async (on: boolean) => {
+  /** `music` : la playlist n'est pas vide (le mode mini montre aussi la musique). */
+  setMini = async (on: boolean, music = false) => {
     if (this.switchingMini || this.mini === on) return;
     this.switchingMini = true;
     if (on) this.projectDialog = null;
     try {
-      await api.setMiniMode(on);
+      await api.setMiniMode(on, music);
       this.mini = on;
     } catch (error) {
       this.error = message(error);
