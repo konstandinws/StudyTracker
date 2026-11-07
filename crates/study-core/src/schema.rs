@@ -88,6 +88,25 @@ const MIGRATIONS: &[&str] = &[
            OR (newer.created_at = projects.created_at AND newer.id > projects.id)
     ) + 1;
     "#,
+    // v6 : les projets et les tâches sans projet partagent le même ordre (liste principale).
+    // Ordre de départ = l'affichage d'avant : les projets, puis les tâches sans projet.
+    r#"
+    CREATE TEMP TABLE new_positions AS
+        SELECT 'project' AS kind, id, ROW_NUMBER() OVER (ORDER BY position, id DESC) AS position
+        FROM projects WHERE deleted_at IS NULL;
+    INSERT INTO new_positions
+        SELECT 'task', id,
+               (SELECT COUNT(*) FROM projects WHERE deleted_at IS NULL)
+                 + ROW_NUMBER() OVER (ORDER BY done, done_at, position, id)
+        FROM tasks WHERE project_id IS NULL AND deleted_at IS NULL;
+    UPDATE projects
+        SET position = (SELECT n.position FROM new_positions n WHERE n.kind = 'project' AND n.id = projects.id)
+        WHERE id IN (SELECT id FROM new_positions WHERE kind = 'project');
+    UPDATE tasks
+        SET position = (SELECT n.position FROM new_positions n WHERE n.kind = 'task' AND n.id = tasks.id)
+        WHERE id IN (SELECT id FROM new_positions WHERE kind = 'task');
+    DROP TABLE new_positions;
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {

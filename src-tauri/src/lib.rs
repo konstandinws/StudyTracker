@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use study_core::time::now_ms;
-use study_core::{DayDetail, DayTotal, Millis, Settings, Snapshot, Store, ThemeMode};
+use study_core::{DayDetail, DayTotal, Item, Millis, Settings, Snapshot, Store, ThemeMode};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 const STATE_CHANGED: &str = "state-changed";
@@ -100,20 +100,25 @@ fn set_task_done(
     mutate(&app, &state, |store, now| store.set_task_done(id, done, now))
 }
 
-/// Range les tâches dans l'ordre donné (glisser-déposer).
+/// Range les éléments d'un groupe dans l'ordre donné (glisser-déposer) : les tâches
+/// d'un projet, ou la liste principale (dossiers et tâches sans projet mêlés).
 #[tauri::command]
-fn reorder_tasks(app: AppHandle, state: State<'_, AppState>, ids: Vec<i64>) -> CmdResult<Snapshot> {
-    mutate(&app, &state, |store, _| store.reorder_tasks(&ids))
+fn reorder_items(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    items: Vec<Item>,
+) -> CmdResult<Snapshot> {
+    mutate(&app, &state, |store, _| store.reorder(&items))
 }
 
-/// Range une tâche dans un projet (ou hors projet), à la place donnée par `order`.
+/// Range une tâche dans un projet (ou dans la liste principale), à la place donnée par `order`.
 #[tauri::command]
 fn move_task(
     app: AppHandle,
     state: State<'_, AppState>,
     id: i64,
     project_id: Option<i64>,
-    order: Vec<i64>,
+    order: Vec<Item>,
 ) -> CmdResult<Snapshot> {
     mutate(&app, &state, |store, _| store.move_task(id, project_id, &order))
 }
@@ -146,16 +151,6 @@ fn update_project(
     description: String,
 ) -> CmdResult<Snapshot> {
     mutate(&app, &state, |store, _| store.update_project(id, &name, &description))
-}
-
-/// Range les projets dans l'ordre donné (glisser-déposer).
-#[tauri::command]
-fn reorder_projects(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    ids: Vec<i64>,
-) -> CmdResult<Snapshot> {
-    mutate(&app, &state, |store, _| store.reorder_projects(&ids))
 }
 
 /// Supprime un projet et ses tâches (leur temps reste dans l'historique).
@@ -266,12 +261,11 @@ pub fn run() {
             add_task,
             rename_task,
             set_task_done,
-            reorder_tasks,
+            reorder_items,
             delete_task,
             move_task,
             create_project,
             update_project,
-            reorder_projects,
             delete_project,
             get_history,
             get_history_years,

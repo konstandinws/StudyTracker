@@ -3,7 +3,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::{Error, Result};
-use crate::model::{ProjectView, Settings, Snapshot, TaskView, ThemeMode};
+use crate::model::{Item, ProjectView, Settings, Snapshot, TaskView, ThemeMode};
 use crate::schema;
 use crate::time::{Millis, local_day_bounds};
 
@@ -131,15 +131,22 @@ impl Store {
     /// Range les tâches dans l'ordre donné (les tâches absentes de la liste
     /// gardent leur place relative, après celles-ci).
     pub fn reorder_tasks(&mut self, ids: &[i64]) -> Result<()> {
+        let items: Vec<Item> = ids.iter().map(|&id| Item::Task(id)).collect();
+        self.reorder(&items)
+    }
+
+    /// Range les éléments d'un groupe dans l'ordre donné : les tâches d'un projet,
+    /// ou la liste principale (projets et tâches sans projet mêlés).
+    pub fn reorder(&mut self, items: &[Item]) -> Result<()> {
         let tx = self.conn.transaction()?;
-        set_task_positions(&tx, ids)?;
+        set_positions(&tx, items)?;
         tx.commit()?;
         Ok(())
     }
 
-    /// Range une tâche dans un projet (ou hors projet avec `None`), puis
-    /// range les tâches de ce groupe dans l'ordre `order` (la tâche comprise).
-    pub fn move_task(&mut self, id: i64, project_id: Option<i64>, order: &[i64]) -> Result<()> {
+    /// Range une tâche dans un projet (ou dans la liste principale avec `None`),
+    /// puis range ce groupe dans l'ordre `order` (la tâche comprise).
+    pub fn move_task(&mut self, id: i64, project_id: Option<i64>, order: &[Item]) -> Result<()> {
         let tx = self.conn.transaction()?;
         task_is_done(&tx, id)?; // vérifie que la tâche existe
         if let Some(project) = project_id {
@@ -149,7 +156,7 @@ impl Store {
             "UPDATE tasks SET project_id = ?1 WHERE id = ?2",
             params![project_id, id],
         )?;
-        set_task_positions(&tx, order)?;
+        set_positions(&tx, order)?;
         tx.commit()?;
         Ok(())
     }
@@ -201,7 +208,7 @@ impl Store {
         let description = clean_description(description);
         let tx = self.conn.transaction()?;
         let position: i64 = tx.query_row(
-            "SELECT COALESCE(MIN(position), 1) - 1 FROM projects WHERE deleted_at IS NULL",
+            &format!("SELECT COALESCE(MIN(position), 1) - 1 FROM ({ROOT_POSITIONS})"),
             [],
             |row| row.get(0),
         )?;
@@ -229,19 +236,6 @@ impl Store {
         if changed == 0 {
             return Err(Error::ProjectNotFound(id));
         }
-        Ok(())
-    }
-
-    /// Range les projets dans l'ordre donné.
-    pub fn reorder_projects(&mut self, ids: &[i64]) -> Result<()> {
-        let tx = self.conn.transaction()?;
-        for (index, id) in ids.iter().enumerate() {
-            tx.execute(
-                "UPDATE projects SET position = ?1 WHERE id = ?2 AND deleted_at IS NULL",
-                params![index as i64 + 1, id],
-            )?;
-        }
-        tx.commit()?;
         Ok(())
     }
 
@@ -379,6 +373,25 @@ impl Store {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
+        // Liste principale : projets et tâches sans projet dans l'ordre choisi,
+        // puis les tâches sans projet terminées.
+        let mut stmt = self.conn.prepare(
+            "SELECT is_project, id FROM (
+                 SELECT 1 AS is_project, id, position, 0 AS done, NULL AS done_at
+                 FROM projects WHERE deleted_at IS NULL
+                 UNION ALL
+                 SELECT 0, id, position, done, done_at
+                 FROM tasks WHERE project_id IS NULL AND deleted_at IS NULL
+             )
+             ORDER BY done, done_at, position, is_project DESC, id",
+        )?;
+        let root = stmt
+            .query_map([], |row| {
+                let id = row.get(1)?;
+                Ok(if row.get(0)? { Item::Project(id) } else { Item::Task(id) })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
         Ok(Snapshot {
             now,
             day_start,
@@ -389,6 +402,7 @@ impl Store {
             today_closed_ms,
             tasks,
             projects,
+            root,
         })
     }
 }
@@ -413,13 +427,27 @@ fn open_segment(conn: &Connection) -> Result<Option<OpenSegment>> {
         .optional()?)
 }
 
-/// Ajoute une tâche à la fin de la liste.
+/// Positions de la liste principale : projets et tâches sans projet partagent le même ordre.
+/// (Les tâches d'un projet ont leur propre ordre, à l'intérieur du projet.)
+const ROOT_POSITIONS: &str = "SELECT position FROM projects WHERE deleted_at IS NULL
+     UNION ALL
+     SELECT position FROM tasks WHERE project_id IS NULL AND deleted_at IS NULL";
+
+/// Ajoute une tâche à la fin de son groupe (son projet, ou la liste principale).
 fn insert_task(conn: &Connection, title: &str, project_id: Option<i64>, now: Millis) -> Result<i64> {
-    let position: i64 = conn.query_row(
-        "SELECT COALESCE(MAX(position), 0) + 1 FROM tasks",
-        [],
-        |row| row.get(0),
-    )?;
+    let position: i64 = match project_id {
+        Some(project) => conn.query_row(
+            "SELECT COALESCE(MAX(position), 0) + 1 FROM tasks
+             WHERE project_id = ?1 AND deleted_at IS NULL",
+            [project],
+            |row| row.get(0),
+        )?,
+        None => conn.query_row(
+            &format!("SELECT COALESCE(MAX(position), 0) + 1 FROM ({ROOT_POSITIONS})"),
+            [],
+            |row| row.get(0),
+        )?,
+    };
     conn.execute(
         "INSERT INTO tasks (title, position, created_at, project_id) VALUES (?1, ?2, ?3, ?4)",
         params![title, position, now, project_id],
@@ -427,13 +455,20 @@ fn insert_task(conn: &Connection, title: &str, project_id: Option<i64>, now: Mil
     Ok(conn.last_insert_rowid())
 }
 
-/// Range les tâches dans l'ordre donné (positions 1, 2, 3…).
-fn set_task_positions(conn: &Connection, ids: &[i64]) -> Result<()> {
-    for (index, id) in ids.iter().enumerate() {
-        conn.execute(
-            "UPDATE tasks SET position = ?1 WHERE id = ?2 AND deleted_at IS NULL",
-            params![index as i64 + 1, id],
-        )?;
+/// Range ces éléments dans l'ordre donné (positions 1, 2, 3…).
+fn set_positions(conn: &Connection, items: &[Item]) -> Result<()> {
+    for (index, item) in items.iter().enumerate() {
+        let position = index as i64 + 1;
+        match *item {
+            Item::Task(id) => conn.execute(
+                "UPDATE tasks SET position = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+                params![position, id],
+            )?,
+            Item::Project(id) => conn.execute(
+                "UPDATE projects SET position = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+                params![position, id],
+            )?,
+        };
     }
     Ok(())
 }
@@ -811,6 +846,12 @@ mod tests {
             .collect()
     }
 
+    fn root(s: &Store) -> Vec<Item> {
+        snap(s, 0).root
+    }
+
+    use Item::{Project as P, Task as T};
+
     #[test]
     fn new_projects_go_first_and_projects_can_be_reordered() {
         let mut s = store();
@@ -818,11 +859,34 @@ mod tests {
         let b = s.create_project("B", "", &[], MIN).unwrap();
         assert_eq!(project_ids(&s), vec![b, a], "le plus récent en tête");
 
-        s.reorder_projects(&[a, b]).unwrap();
+        s.reorder(&[P(a), P(b)]).unwrap();
         assert_eq!(project_ids(&s), vec![a, b]);
 
         let c = s.create_project("C", "", &[], 2 * MIN).unwrap();
         assert_eq!(project_ids(&s), vec![c, a, b], "un nouveau projet arrive en tête");
+    }
+
+    #[test]
+    fn projects_and_free_tasks_share_the_main_list() {
+        let mut s = store();
+        let x = s.add_task("X", 0).unwrap();
+        let p = s.create_project("P", "", &["dans P".to_string()], 0).unwrap();
+        let y = s.add_task("Y", 0).unwrap();
+        assert_eq!(
+            root(&s),
+            vec![P(p), T(x), T(y)],
+            "nouveau projet en tête, nouvelle tâche à la fin ; les tâches du projet n'y sont pas"
+        );
+
+        // Le dossier se range entre deux tâches
+        s.reorder(&[T(x), P(p), T(y)]).unwrap();
+        assert_eq!(root(&s), vec![T(x), P(p), T(y)]);
+        let z = s.add_task("Z", 0).unwrap();
+        assert_eq!(root(&s), vec![T(x), P(p), T(y), T(z)]);
+
+        // Une tâche terminée descend en bas de la liste, sous les dossiers
+        s.set_task_done(x, true, MIN).unwrap();
+        assert_eq!(root(&s), vec![P(p), T(y), T(z), T(x)]);
     }
 
     #[test]
@@ -834,17 +898,27 @@ mod tests {
         let y = s.add_task("Y", 0).unwrap();
 
         // X entre dans le projet, avant A
-        s.move_task(x, Some(p), &[x, a]).unwrap();
+        s.move_task(x, Some(p), &[T(x), T(a)]).unwrap();
         assert_eq!(group(&s, Some(p)), vec![x, a]);
-        assert_eq!(group(&s, None), vec![y]);
+        assert_eq!(root(&s), vec![P(p), T(y)]);
 
-        // A sort du projet, après Y
-        s.move_task(a, None, &[y, a]).unwrap();
+        // A sort du projet et se place entre Y et le dossier
+        s.move_task(a, None, &[T(y), T(a), P(p)]).unwrap();
         assert_eq!(group(&s, Some(p)), vec![x]);
-        assert_eq!(group(&s, None), vec![y, a]);
+        assert_eq!(root(&s), vec![T(y), T(a), P(p)]);
 
-        assert!(matches!(s.move_task(a, Some(999), &[a]), Err(Error::ProjectNotFound(999))));
+        assert!(matches!(s.move_task(a, Some(999), &[T(a)]), Err(Error::ProjectNotFound(999))));
         assert!(matches!(s.move_task(999, None, &[]), Err(Error::TaskNotFound(999))));
+    }
+
+    #[test]
+    fn a_new_task_in_a_project_goes_to_the_end_of_the_project() {
+        let mut s = store();
+        let p = s.create_project("P", "", &["A".to_string(), "B".to_string()], 0).unwrap();
+        let (a, b) = (project_task(&s, p, "A"), project_task(&s, p, "B"));
+        s.reorder_tasks(&[b, a]).unwrap();
+        let c = s.add_project_task(p, "C", 0).unwrap();
+        assert_eq!(group(&s, Some(p)), vec![b, a, c]);
     }
 
     #[test]
@@ -854,7 +928,7 @@ mod tests {
         let x = s.add_task("X", 0).unwrap();
         s.start_task(x, 0).unwrap();
         s.pause_main(25 * MIN).unwrap();
-        s.move_task(x, Some(p), &[x]).unwrap();
+        s.move_task(x, Some(p), &[T(x)]).unwrap();
         assert_eq!(snap(&s, 30 * MIN).project_ms(p), Some(25 * MIN));
     }
 

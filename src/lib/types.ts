@@ -11,6 +11,12 @@ export interface TaskView {
   projectId: number | null;
 }
 
+/** Un élément de la liste principale : une tâche sans projet, ou un projet (son dossier). */
+export interface Item {
+  kind: 'task' | 'project';
+  id: number;
+}
+
 /** Un projet. Ses tâches sont dans `Snapshot.tasks` (même `projectId`). */
 export interface ProjectView {
   id: number;
@@ -63,4 +69,7 @@ export interface Snapshot {
   tasks: TaskView[];
   /** Dans l'ordre choisi (un nouveau projet arrive en tête). */
   projects: ProjectView[];
+  /** Liste principale dans l'ordre affiché : dossiers et tâches sans projet mêlés,
+   *  puis les tâches sans projet terminées. */
+  root: Item[];
 }

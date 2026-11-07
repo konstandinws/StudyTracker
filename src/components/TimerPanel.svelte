@@ -1,39 +1,44 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
+  import { move } from '../lib/animate';
   import { tracker } from '../lib/tracker.svelte';
   import { formatClock, formatDay } from '../lib/format';
-  import type { ProjectView, TaskView } from '../lib/types';
+  import type { Item, TaskView } from '../lib/types';
   import Icon from './Icon.svelte';
   import ProjectRow from './ProjectRow.svelte';
   import TaskRow from './TaskRow.svelte';
 
   let newTitle = $state('');
 
-  // ---------- Liste : les dossiers de projet, puis les tâches sans projet ----------
+  // ---------- Liste principale : dossiers de projet et tâches sans projet, mêlés ----------
+  // Chaque élément a une clé : « t12 » pour la tâche 12, « p3 » pour le projet 3.
 
-  /** Groupe d'une tâche : l'id de son projet, ou null pour les tâches sans projet. */
+  type Key = string;
+  /** Groupe : l'id d'un projet (ses tâches), ou null pour la liste principale. */
   type Group = number | null;
 
-  const tasks = $derived(tracker.snap?.tasks ?? []);
-  const projects = $derived(tracker.projects);
-  const knownProjects = $derived(new Set(projects.map((project) => project.id)));
+  const keyOf = (item: Item): Key => (item.kind === 'task' ? 't' : 'p') + item.id;
+  const isProjectKey = (key: Key) => key[0] === 'p';
+  const idOf = (key: Key) => Number(key.slice(1));
+  const itemOf = (key: Key): Item => ({
+    kind: isProjectKey(key) ? 'project' : 'task',
+    id: idOf(key),
+  });
 
-  function groupOf(task: TaskView): Group {
-    return task.projectId !== null && knownProjects.has(task.projectId) ? task.projectId : null;
-  }
+  const tasks = $derived(tracker.snap?.tasks ?? []);
+  const root = $derived(tracker.snap?.root ?? []);
+  const taskById = $derived(new Map(tasks.map((task) => [task.id, task])));
 
   /** Tâches terminées / total, par projet. */
   const counts = $derived.by(() => {
     const map = new Map<number, { done: number; total: number }>();
     for (const task of tasks) {
-      const group = groupOf(task);
-      if (group === null) continue;
-      const count = map.get(group) ?? { done: 0, total: 0 };
+      if (task.projectId === null) continue;
+      const count = map.get(task.projectId) ?? { done: 0, total: 0 };
       count.total += 1;
       if (task.done) count.done += 1;
-      map.set(group, count);
+      map.set(task.projectId, count);
     }
     return map;
   });
@@ -41,71 +46,65 @@
   // ---------- Glisser-déposer ----------
   // L'élément saisi suit la souris ; dès qu'il passe la moitié d'un voisin,
   // l'ordre change et les autres glissent à leur nouvelle place.
-  // - Une tâche peut changer de groupe : lâchée sur un dossier, elle va à la fin
-  //   du projet ; dans un dossier ouvert ou sous les dossiers, elle prend la place montrée.
-  // - Un projet se déplace parmi les projets (son dossier se replie pendant le glisser).
+  // - Un dossier se range n'importe où dans la liste principale (il se replie pendant le glisser).
+  // - Une tâche peut changer de groupe : lâchée sur un dossier, elle va à la fin du projet ;
+  //   dans un dossier ouvert ou dans la liste principale, elle prend la place montrée.
   // Les tâches terminées restent en bas de leur groupe et ne se déplacent pas.
 
-  const EDGE_PX = 28; // près du bord de la liste : défilement automatique
-  const SCROLL_STEP_PX = 8;
+  const EDGE_PX = 32; // près du haut ou du bas de la liste : défilement automatique
+  const SCROLL_PX_PER_MS = 0.5; // vitesse maximale du défilement automatique (500 px/s)
 
   let listEl = $state<HTMLElement>();
   let dragOffset = $state(0); // décalage vertical de l'élément saisi
   let grabDelta = 0; // où l'élément a été saisi, depuis son bord haut
+  let pointer: PointerEvent | null = null; // dernière position du pointeur pendant le glisser
+  let scrollFrame = 0;
+  let lastFrame = 0;
+  let scrollCarry = 0; // fraction de pixel pas encore défilée
 
-  // Tâche glissée
-  let dragTaskId = $state<number | null>(null);
-  let dragGroup = $state<Group>(null); // groupe où elle est montrée pendant le glisser
-  let dragOrder = $state<number[]>([]); // ordre provisoire de ce groupe (elle comprise)
-  let dropFolder = $state<number | null>(null); // dossier survolé : elle ira à la fin du projet
+  let dragKey = $state<Key | null>(null); // élément glissé
+  let dragGroup = $state<Group>(null); // groupe où il est montré pendant le glisser
+  let dragOrder = $state<Key[]>([]); // ordre provisoire de ce groupe (lui compris)
+  let dropFolder = $state<number | null>(null); // dossier survolé : la tâche ira à la fin du projet
   let sourceGroup: Group = null;
-  let startOrder: number[] = [];
+  let startOrder: Key[] = [];
 
-  // Projet glissé
-  let dragProjectId = $state<number | null>(null);
-  let projectOrder = $state<number[] | null>(null);
-  let startProjectOrder: number[] = [];
-
-  /** Tâches non terminées d'un groupe, tâche glissée exclue, dans l'ordre enregistré. */
-  function activeIds(group: Group): number[] {
-    return tasks
-      .filter((task) => !task.done && task.id !== dragTaskId && groupOf(task) === group)
-      .map((task) => task.id);
+  /** Groupe d'un élément : le projet d'une tâche, ou la liste principale. */
+  function groupOfKey(key: Key): Group {
+    return isProjectKey(key) ? null : (taskById.get(idOf(key))?.projectId ?? null);
   }
 
-  const shownProjects = $derived.by((): ProjectView[] => {
-    if (!projectOrder) return projects;
-    const byId = new Map(projects.map((project) => [project.id, project]));
-    return projectOrder.map((id) => byId.get(id)).filter((project) => project !== undefined);
-  });
-
-  /** Tâches affichées dans chaque groupe, la tâche glissée à sa place provisoire. */
-  const shownGroups = $derived.by(() => {
-    const groups = new Map<Group, TaskView[]>();
-    const dragged = tasks.find((task) => task.id === dragTaskId);
-    for (const task of tasks) {
-      if (task === dragged) continue;
-      const group = groupOf(task);
-      groups.set(group, [...(groups.get(group) ?? []), task]);
-    }
-    if (dragged) {
-      const list = groups.get(dragGroup) ?? [];
-      const byId = new Map([...list, dragged].map((task) => [task.id, task]));
-      const active = dragOrder.map((id) => byId.get(id)).filter((task) => task !== undefined);
-      groups.set(dragGroup, [...active, ...list.filter((task) => !dragOrder.includes(task.id))]);
-    }
-    return groups;
-  });
-
-  const shown = (group: Group) => shownGroups.get(group) ?? [];
-  const isOpen = (id: number) => tracker.isProjectOpen(id) && dragProjectId !== id;
-
-  function taskEl(id: number) {
-    return listEl?.querySelector<HTMLElement>(`[data-task="${id}"]`) ?? null;
+  /** Éléments déplaçables d'un groupe (tout sauf les tâches terminées), élément glissé
+   *  exclu, dans l'ordre enregistré. */
+  function activeKeys(group: Group): Key[] {
+    const keys =
+      group === null
+        ? root.filter((item) => item.kind === 'project' || !taskById.get(item.id)?.done).map(keyOf)
+        : tasks.filter((task) => task.projectId === group && !task.done).map((task) => 't' + task.id);
+    return keys.filter((key) => key !== dragKey);
   }
 
-  function folderEl(id: number) {
-    return listEl?.querySelector<HTMLElement>(`[data-folder="${id}"]`) ?? null;
+  /** Liste principale affichée, l'élément glissé à sa place provisoire. */
+  const shownRoot = $derived.by((): Key[] => {
+    const base = root.map(keyOf).filter((key) => key !== dragKey);
+    if (dragKey === null || dragGroup !== null) return base;
+    return [...dragOrder, ...base.filter((key) => !dragOrder.includes(key))];
+  });
+
+  /** Tâches affichées dans un dossier, la tâche glissée à sa place provisoire. */
+  function shownTasks(projectId: number): TaskView[] {
+    const own = tasks.filter((task) => task.projectId === projectId && 't' + task.id !== dragKey);
+    const dragged = dragKey && !isProjectKey(dragKey) ? taskById.get(idOf(dragKey)) : undefined;
+    if (!dragged || dragGroup !== projectId) return own;
+    const byKey = new Map([...own, dragged].map((task) => ['t' + task.id, task]));
+    const active = dragOrder.map((key) => byKey.get(key)).filter((task) => task !== undefined);
+    return [...active, ...own.filter((task) => !dragOrder.includes('t' + task.id))];
+  }
+
+  const isOpen = (id: number) => tracker.isProjectOpen(id) && dragKey !== 'p' + id;
+
+  function elOf(key: Key) {
+    return listEl?.querySelector<HTMLElement>(`[data-key="${key}"]`) ?? null;
   }
 
   /** Haut d'un élément dans le contenu de la liste.
@@ -127,191 +126,172 @@
     return event.clientY - listEl.getBoundingClientRect().top + listEl.scrollTop;
   }
 
-  function autoScroll(event: PointerEvent) {
-    if (!listEl) return;
+  /** Bas du contenu de la liste, tel que posé (sans le décalage de l'élément glissé). */
+  function contentBottom(): number {
+    const last = listEl?.lastElementChild as HTMLElement | null;
+    return last ? topOf(last) + last.offsetHeight : 0;
+  }
+
+  /** Décalage qui garde l'élément sous le pointeur, sans sortir du contenu de la liste :
+   *  sinon l'élément agrandit la zone à faire défiler et la liste défile sans fin. */
+  function offsetFor(el: HTMLElement, top: number): number {
+    const shownTop = Math.max(0, Math.min(top, contentBottom() - el.offsetHeight));
+    return shownTop - topOf(el);
+  }
+
+  /** Pendant un glisser, à chaque image : fait défiler la liste si le pointeur approche de son
+   *  haut ou de son bas. La vitesse dépend du temps (pas du nombre de mouvements de souris)
+   *  et augmente à l'approche du bord. */
+  function scrollLoop(time: number) {
+    scrollFrame = requestAnimationFrame(scrollLoop);
+    const elapsed = lastFrame ? Math.min(time - lastFrame, 50) : 0;
+    lastFrame = time;
+    if (!listEl || !pointer) return;
+
     const box = listEl.getBoundingClientRect();
-    if (event.clientY < box.top + EDGE_PX) listEl.scrollTop -= SCROLL_STEP_PX;
-    else if (event.clientY > box.bottom - EDGE_PX) listEl.scrollTop += SCROLL_STEP_PX;
+    const y = pointer.clientY;
+    const depth =
+      y < box.top + EDGE_PX
+        ? y - (box.top + EDGE_PX)
+        : y > box.bottom - EDGE_PX
+          ? y - (box.bottom - EDGE_PX)
+          : 0;
+    if (depth === 0) {
+      scrollCarry = 0;
+      return;
+    }
+    const speed = Math.max(-1, Math.min(1, depth / EDGE_PX));
+    scrollCarry += speed * SCROLL_PX_PER_MS * elapsed;
+    const step = Math.trunc(scrollCarry);
+    if (step === 0) return;
+    scrollCarry -= step;
+    const before = listEl.scrollTop;
+    listEl.scrollTop += step;
+    // Le contenu a bougé sous le pointeur : on replace l'élément glissé.
+    if (listEl.scrollTop !== before) onDragMove(pointer);
   }
 
-  type Handler = (event: PointerEvent) => void;
-
-  function listen(onMove: Handler, onEnd: () => void) {
-    document.body.classList.add('dragging');
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onEnd);
-    window.addEventListener('pointercancel', onEnd);
-  }
-
-  function unlisten(onMove: Handler, onEnd: () => void) {
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', onEnd);
-    window.removeEventListener('pointercancel', onEnd);
-    document.body.classList.remove('dragging');
-  }
-
-  // ----- Tâches -----
-
-  function grabTask(task: TaskView, event: PointerEvent) {
+  function grab(key: Key, event: PointerEvent) {
     if (event.button !== 0 || !listEl) return;
-    const item = taskEl(task.id);
-    if (!item) return;
+    const el = elOf(key);
+    if (!el) return;
     event.preventDefault();
-    sourceGroup = groupOf(task);
-    startOrder = activeIds(sourceGroup);
-    dragTaskId = task.id;
+    sourceGroup = groupOfKey(key);
+    startOrder = activeKeys(sourceGroup);
+    dragKey = key;
     dragGroup = sourceGroup;
     dragOrder = [...startOrder];
     dropFolder = null;
     dragOffset = 0;
-    grabDelta = pointerY(event) - topOf(item);
-    listen(onTaskMove, onTaskEnd);
+    grabDelta = pointerY(event) - topOf(el);
+    pointer = null;
+    lastFrame = 0;
+    scrollCarry = 0;
+    scrollFrame = requestAnimationFrame(scrollLoop);
+    document.body.classList.add('dragging');
+    window.addEventListener('pointermove', onDragMove);
+    window.addEventListener('pointerup', onDragEnd);
+    window.addEventListener('pointercancel', onDragEnd);
   }
 
-  /** Où irait la tâche glissée, d'après la hauteur de son milieu :
-   *  sur l'en-tête d'un dossier, dans un groupe, ou nulle part (entre deux dossiers). */
-  function taskTarget(middle: number): { folder: number } | { group: Group } | null {
-    let lastBottom = -Infinity;
-    for (const project of shownProjects) {
-      const folder = folderEl(project.id);
-      const head = folder?.querySelector<HTMLElement>('[data-head]');
+  /** Où irait la tâche glissée, d'après la hauteur de son milieu : sur l'en-tête d'un
+   *  dossier (elle ira à la fin du projet), dans un dossier ouvert, ou dans la liste principale. */
+  function taskTarget(middle: number): { folder: number } | { group: Group } {
+    for (const key of shownRoot) {
+      if (!isProjectKey(key)) continue;
+      const folder = elOf(key);
+      const head = folder?.querySelector<HTMLElement>(':scope > [data-head]');
       if (!folder || !head) continue;
+      const id = idOf(key);
       const headTop = topOf(head);
       const headBottom = headTop + head.offsetHeight;
       if (middle >= headTop && middle <= headBottom) {
         // Sur l'en-tête de son propre dossier : simplement en tête du dossier.
-        return project.id === dragGroup ? { group: project.id } : { folder: project.id };
+        return id === dragGroup ? { group: id } : { folder: id };
       }
-      const children = folder.querySelector<HTMLElement>('[data-children]');
+      const children = folder.querySelector<HTMLElement>(':scope > [data-children]');
       if (children && middle > headBottom && middle <= topOf(children) + children.offsetHeight) {
-        return { group: project.id };
+        return { group: id };
       }
-      lastBottom = topOf(folder) + folder.offsetHeight;
     }
-    return middle > lastBottom ? { group: null } : null;
+    return { group: null };
   }
 
-  async function onTaskMove(event: PointerEvent) {
-    if (dragTaskId === null || !listEl) return;
-    const item = taskEl(dragTaskId);
-    if (!item) return;
-    autoScroll(event);
+  async function onDragMove(event: PointerEvent) {
+    if (dragKey === null || !listEl) return;
+    const el = elOf(dragKey);
+    if (!el) return;
+    pointer = event;
 
     const top = pointerY(event) - grabDelta;
-    const middle = top + item.offsetHeight / 2;
-    const target = taskTarget(middle);
-    dropFolder = target && 'folder' in target ? target.folder : null;
+    const middle = top + el.offsetHeight / 2;
+    // Un dossier reste dans la liste principale ; une tâche peut changer de groupe.
+    const target: { folder: number } | { group: Group } = isProjectKey(dragKey)
+      ? { group: null }
+      : taskTarget(middle);
+    dropFolder = 'folder' in target ? target.folder : null;
 
-    if (target && 'group' in target) {
-      // Nouvelle place : nombre de voisines du groupe dont le milieu est au-dessus.
+    if ('group' in target) {
+      // Nouvelle place : nombre de voisins du groupe dont le milieu est au-dessus.
       const others =
         target.group === dragGroup
-          ? dragOrder.filter((id) => id !== dragTaskId)
-          : activeIds(target.group);
-      const index = others.filter((id) => {
-        const other = taskEl(id);
+          ? dragOrder.filter((key) => key !== dragKey)
+          : activeKeys(target.group);
+      const index = others.filter((key) => {
+        const other = elOf(key);
         return other !== null && middleOf(other) < middle;
       }).length;
-      if (target.group !== dragGroup || index !== dragOrder.indexOf(dragTaskId)) {
-        others.splice(index, 0, dragTaskId);
+      if (target.group !== dragGroup || index !== dragOrder.indexOf(dragKey)) {
+        others.splice(index, 0, dragKey);
         dragGroup = target.group;
         dragOrder = others;
         await tick();
       }
     }
 
-    if (dragTaskId === null) return; // lâchée pendant l'attente
-    const current = taskEl(dragTaskId); // nouvel élément si elle a changé de groupe
-    if (current) dragOffset = top - topOf(current);
+    if (dragKey === null) return; // lâché pendant l'attente
+    const current = elOf(dragKey); // nouvel élément s'il a changé de groupe
+    if (current) dragOffset = offsetFor(current, top);
   }
 
-  function onTaskEnd() {
-    unlisten(onTaskMove, onTaskEnd);
-    const id = dragTaskId;
+  function onDragEnd() {
+    window.removeEventListener('pointermove', onDragMove);
+    window.removeEventListener('pointerup', onDragEnd);
+    window.removeEventListener('pointercancel', onDragEnd);
+    cancelAnimationFrame(scrollFrame);
+    pointer = null;
+    document.body.classList.remove('dragging');
+
+    const key = dragKey;
     const folder = dropFolder;
     const group = dragGroup;
     const order = dragOrder;
-    dragTaskId = null;
+    dragKey = null;
     dropFolder = null;
     dragOrder = [];
     dragOffset = 0;
-    if (id === null) return;
+    if (key === null) return;
 
-    if (folder !== null) {
-      tracker.moveTask(id, folder, [...activeIds(folder).filter((other) => other !== id), id]);
-    } else if (group !== sourceGroup) {
-      tracker.moveTask(id, group, order);
+    if (!isProjectKey(key) && folder !== null) {
+      // Lâchée sur un dossier : à la fin du projet.
+      const end = [...activeKeys(folder).filter((other) => other !== key), key];
+      tracker.moveTask(idOf(key), folder, end.map(itemOf));
+    } else if (!isProjectKey(key) && group !== sourceGroup) {
+      tracker.moveTask(idOf(key), group, order.map(itemOf));
     } else if (order.join(',') !== startOrder.join(',')) {
-      tracker.reorderTasks(order);
+      tracker.reorder(group, order.map(itemOf));
     }
   }
 
-  /** Flèches ↑/↓ sur la poignée : monte ou descend la tâche d'un cran dans son groupe. */
-  function moveTaskBy(task: TaskView, direction: -1 | 1) {
-    const ids = activeIds(groupOf(task));
-    const from = ids.indexOf(task.id);
+  /** Flèches ↑/↓ sur une poignée : monte ou descend l'élément d'un cran dans son groupe. */
+  function moveBy(key: Key, direction: -1 | 1) {
+    const group = groupOfKey(key);
+    const keys = activeKeys(group);
+    const from = keys.indexOf(key);
     const to = from + direction;
-    if (from < 0 || to < 0 || to >= ids.length) return;
-    [ids[from], ids[to]] = [ids[to], ids[from]];
-    tracker.reorderTasks(ids);
-  }
-
-  // ----- Projets -----
-
-  function grabProject(project: ProjectView, event: PointerEvent) {
-    if (event.button !== 0 || !listEl) return;
-    const folder = folderEl(project.id);
-    if (!folder) return;
-    event.preventDefault();
-    startProjectOrder = projects.map((p) => p.id);
-    projectOrder = [...startProjectOrder];
-    dragProjectId = project.id;
-    dragOffset = 0;
-    grabDelta = pointerY(event) - topOf(folder);
-    listen(onProjectMove, onProjectEnd);
-  }
-
-  async function onProjectMove(event: PointerEvent) {
-    if (dragProjectId === null || !projectOrder || !listEl) return;
-    const folder = folderEl(dragProjectId);
-    if (!folder) return;
-    autoScroll(event);
-
-    const top = pointerY(event) - grabDelta;
-    const middle = top + folder.offsetHeight / 2;
-    const others = projectOrder.filter((id) => id !== dragProjectId);
-    const index = others.filter((id) => {
-      const other = folderEl(id);
-      return other !== null && middleOf(other) < middle;
-    }).length;
-    if (index !== projectOrder.indexOf(dragProjectId)) {
-      others.splice(index, 0, dragProjectId);
-      projectOrder = others;
-      await tick();
-    }
-
-    if (dragProjectId === null) return;
-    const current = folderEl(dragProjectId);
-    if (current) dragOffset = top - topOf(current);
-  }
-
-  function onProjectEnd() {
-    unlisten(onProjectMove, onProjectEnd);
-    const order = projectOrder;
-    dragProjectId = null;
-    projectOrder = null;
-    dragOffset = 0;
-    if (order && order.join(',') !== startProjectOrder.join(',')) tracker.reorderProjects(order);
-  }
-
-  /** Flèches ↑/↓ sur la poignée d'un dossier : monte ou descend le projet d'un cran. */
-  function moveProjectBy(id: number, direction: -1 | 1) {
-    const ids = projects.map((project) => project.id);
-    const from = ids.indexOf(id);
-    const to = from + direction;
-    if (from < 0 || to < 0 || to >= ids.length) return;
-    [ids[from], ids[to]] = [ids[to], ids[from]];
-    tracker.reorderProjects(ids);
+    if (from < 0 || to < 0 || to >= keys.length) return;
+    [keys[from], keys[to]] = [keys[to], keys[from]];
+    tracker.reorder(group, keys.map(itemOf));
   }
 
   const current = $derived(tracker.currentTask);
@@ -356,56 +336,68 @@
 
   <section class="tasks" aria-label="Tâches">
     <h2 class="label">Tâches</h2>
-    {#snippet taskItems(group: Group)}
-      {#each shown(group) as task (task.id)}
-        <li
-          class="item"
-          class:dragged={dragTaskId === task.id}
-          data-task={task.id}
-          style:transform={dragTaskId === task.id ? `translateY(${dragOffset}px)` : null}
-          animate:flip={{ duration: dragTaskId === task.id ? 0 : 160 }}
-        >
-          <TaskRow
-            {task}
-            ongrab={(event) => grabTask(task, event)}
-            onmove={(direction) => moveTaskBy(task, direction)}
-          />
-        </li>
-      {/each}
+    {#snippet taskRow(task: TaskView)}
+      <TaskRow
+        {task}
+        ongrab={(event) => grab('t' + task.id, event)}
+        onmove={(direction) => moveBy('t' + task.id, direction)}
+      />
     {/snippet}
 
-    {#if tasks.length > 0 || projects.length > 0}
+    {#if root.length > 0}
       <ul class="list" bind:this={listEl}>
-        {#each shownProjects as project (project.id)}
+        {#each shownRoot as key (key)}
           <li
-            class="folder"
-            class:dragged={dragProjectId === project.id}
-            data-folder={project.id}
-            style:transform={dragProjectId === project.id ? `translateY(${dragOffset}px)` : null}
-            animate:flip={{ duration: dragProjectId === project.id ? 0 : 160 }}
+            class:folder={isProjectKey(key)}
+            class:item={!isProjectKey(key)}
+            class:dragged={dragKey === key}
+            data-key={key}
+            style:transform={dragKey === key ? `translateY(${dragOffset}px)` : null}
+            animate:move={{ duration: dragKey === key ? 0 : 160 }}
           >
-            <div data-head>
-              <ProjectRow
-                {project}
-                open={isOpen(project.id)}
-                done={counts.get(project.id)?.done ?? 0}
-                total={counts.get(project.id)?.total ?? 0}
-                dropTarget={dropFolder === project.id}
-                ongrab={(event) => grabProject(project, event)}
-                onmove={(direction) => moveProjectBy(project.id, direction)}
-              />
-            </div>
-            {#if isOpen(project.id)}
-              <ul class="children" data-children transition:slide={{ duration: 150 }}>
-                {@render taskItems(project.id)}
-                {#if shown(project.id).length === 0}
-                  <li class="none">Aucune tâche. Glisse une tâche ici, ou ouvre le projet (⋯).</li>
+            {#if isProjectKey(key)}
+              {@const project = tracker.project(idOf(key))}
+              {#if project}
+                <div data-head>
+                  <ProjectRow
+                    {project}
+                    open={isOpen(project.id)}
+                    done={counts.get(project.id)?.done ?? 0}
+                    total={counts.get(project.id)?.total ?? 0}
+                    dropTarget={dropFolder === project.id}
+                    ongrab={(event) => grab(key, event)}
+                    onmove={(direction) => moveBy(key, direction)}
+                  />
+                </div>
+                {#if isOpen(project.id)}
+                  <ul class="children" data-children transition:slide={{ duration: 150 }}>
+                    {#each shownTasks(project.id) as task (task.id)}
+                      <li
+                        class="item"
+                        class:dragged={dragKey === 't' + task.id}
+                        data-key={'t' + task.id}
+                        style:transform={dragKey === 't' + task.id
+                          ? `translateY(${dragOffset}px)`
+                          : null}
+                        animate:move={{ duration: dragKey === 't' + task.id ? 0 : 160 }}
+                      >
+                        {@render taskRow(task)}
+                      </li>
+                    {/each}
+                    {#if shownTasks(project.id).length === 0}
+                      <li class="none">Aucune tâche. Glisse une tâche ici, ou ouvre le projet (⋯).</li>
+                    {/if}
+                  </ul>
                 {/if}
-              </ul>
+              {/if}
+            {:else}
+              {@const task = taskById.get(idOf(key))}
+              {#if task}
+                {@render taskRow(task)}
+              {/if}
             {/if}
           </li>
         {/each}
-        {@render taskItems(null)}
       </ul>
     {:else}
       <p class="empty">Ajoute ta première tâche ci-dessous.</p>
@@ -565,6 +557,7 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+    overflow-x: hidden; /* jamais de défilement horizontal */
     overflow-y: auto;
     min-height: 0;
   }

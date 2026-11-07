@@ -4,7 +4,7 @@ import { api } from './api';
 import { loadOpenProjects, saveOpenProjects } from './folders';
 import { dayKey } from './format';
 import { loadPeriod, periodBounds, savePeriod, type HistoryPeriod } from './period';
-import type { DayTotal, ProjectView, Snapshot, TaskView, ThemeMode } from './types';
+import type { DayTotal, Item, ProjectView, Snapshot, TaskView, ThemeMode } from './types';
 
 const TICK_MS = 250;
 
@@ -165,36 +165,51 @@ class Tracker {
   setDone = (id: number, done: boolean) => this.apply(api.setTaskDone(id, done));
   deleteTask = (id: number) => this.apply(api.deleteTask(id));
 
-  /** Met ces tâches en tête, dans cet ordre (affichage immédiat, avant la réponse de Rust). */
-  private showTaskOrder(ids: number[], change: (task: TaskView) => TaskView = (task) => task) {
+  /**
+   * Affiche tout de suite un nouvel ordre, avant la réponse de Rust.
+   * `group` : le projet dont on range les tâches, ou null pour la liste principale.
+   * `moved` : une tâche qui vient d'entrer dans ce groupe.
+   */
+  private showOrder(group: number | null, items: Item[], moved?: number) {
     if (!this.snap) return;
-    const byId = new Map(this.snap.tasks.map((task) => [task.id, task]));
-    const moved = ids.map((id) => byId.get(id)).filter((task) => task !== undefined).map(change);
-    const others = this.snap.tasks.filter((task) => !ids.includes(task.id));
-    this.snap = { ...this.snap, tasks: [...moved, ...others] };
+    const same = (a: Item, b: Item) => a.kind === b.kind && a.id === b.id;
+
+    // Tâches : celles rangées passent devant, dans l'ordre donné (l'ordre d'un projet en dépend).
+    const ids = items.filter((item) => item.kind === 'task').map((item) => item.id);
+    const tasks = this.snap.tasks.map((task) =>
+      task.id === moved ? { ...task, projectId: group } : task,
+    );
+    const byId = new Map(tasks.map((task) => [task.id, task]));
+    const ordered = ids.map((id) => byId.get(id)).filter((task) => task !== undefined);
+
+    // Liste principale : la tâche qui entre dans un projet la quitte ; si on la range, nouvel ordre.
+    let root = this.snap.root.filter((entry) => !(entry.kind === 'task' && entry.id === moved));
+    if (group === null) root = [...items, ...root.filter((entry) => !items.some((i) => same(i, entry)))];
+
+    // Projets : même ordre relatif que dans la liste principale (page Projets).
+    const rank = new Map(root.filter((e) => e.kind === 'project').map((e, index) => [e.id, index]));
+    const projects = [...this.snap.projects].sort(
+      (a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0),
+    );
+
+    this.snap = {
+      ...this.snap,
+      tasks: [...ordered, ...tasks.filter((task) => !ids.includes(task.id))],
+      root,
+      projects,
+    };
   }
 
-  /** Nouvel ordre des tâches. Appliqué tout de suite à l'écran, puis enregistré. */
-  reorderTasks = (ids: number[]) => {
-    this.showTaskOrder(ids);
-    return this.apply(api.reorderTasks(ids));
+  /** Nouvel ordre d'un groupe (tâches d'un projet, ou liste principale avec null). */
+  reorder = (group: number | null, items: Item[]) => {
+    this.showOrder(group, items);
+    return this.apply(api.reorder(items));
   };
 
-  /** Range une tâche dans un projet (null = hors projet) ; `order` = nouvel ordre de ce groupe. */
-  moveTask = (id: number, projectId: number | null, order: number[]) => {
-    this.showTaskOrder(order, (task) => (task.id === id ? { ...task, projectId } : task));
+  /** Range une tâche dans un projet (null = liste principale) ; `order` = nouvel ordre de ce groupe. */
+  moveTask = (id: number, projectId: number | null, order: Item[]) => {
+    this.showOrder(projectId, order, id);
     return this.apply(api.moveTask(id, projectId, order));
-  };
-
-  /** Nouvel ordre des projets. Appliqué tout de suite à l'écran, puis enregistré. */
-  reorderProjects = (ids: number[]) => {
-    if (this.snap) {
-      const byId = new Map(this.snap.projects.map((project) => [project.id, project]));
-      const moved = ids.map((id) => byId.get(id)).filter((project) => project !== undefined);
-      const others = this.snap.projects.filter((project) => !ids.includes(project.id));
-      this.snap = { ...this.snap, projects: [...moved, ...others] };
-    }
-    return this.apply(api.reorderProjects(ids));
   };
 
   isProjectOpen = (id: number) => this.openProjects.includes(id);

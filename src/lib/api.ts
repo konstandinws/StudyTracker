@@ -1,7 +1,7 @@
 // Appels vers le cœur Rust. Chaque commande renvoie le nouvel état complet.
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { DayDetail, DayTotal, Settings, Snapshot, ThemeMode } from './types';
+import type { DayDetail, DayTotal, Item, Settings, Snapshot, ThemeMode } from './types';
 
 export const api = {
   getState: () => invoke<Snapshot>('get_state'),
@@ -17,10 +17,11 @@ export const api = {
   renameTask: (id: number, title: string) => invoke<Snapshot>('rename_task', { id, title }),
   setTaskDone: (id: number, done: boolean) => invoke<Snapshot>('set_task_done', { id, done }),
   deleteTask: (id: number) => invoke<Snapshot>('delete_task', { id }),
-  /** Range les tâches dans cet ordre. */
-  reorderTasks: (ids: number[]) => invoke<Snapshot>('reorder_tasks', { ids }),
-  /** Range une tâche dans un projet (null = hors projet) ; `order` = nouvel ordre de ce groupe. */
-  moveTask: (id: number, projectId: number | null, order: number[]) =>
+  /** Range les éléments d'un groupe dans cet ordre : les tâches d'un projet,
+   *  ou la liste principale (dossiers et tâches sans projet). */
+  reorder: (items: Item[]) => invoke<Snapshot>('reorder_items', { items }),
+  /** Range une tâche dans un projet (null = liste principale) ; `order` = nouvel ordre de ce groupe. */
+  moveTask: (id: number, projectId: number | null, order: Item[]) =>
     invoke<Snapshot>('move_task', { id, projectId, order }),
 
   /** Crée un projet avec ses premières tâches. Il commence maintenant. */
@@ -28,7 +29,6 @@ export const api = {
     invoke<Snapshot>('create_project', { name, description, tasks }),
   updateProject: (id: number, name: string, description: string) =>
     invoke<Snapshot>('update_project', { id, name, description }),
-  reorderProjects: (ids: number[]) => invoke<Snapshot>('reorder_projects', { ids }),
   /** Supprime le projet et ses tâches (leur temps reste dans l'historique). */
   deleteProject: (id: number) => invoke<Snapshot>('delete_project', { id }),
 

@@ -78,6 +78,15 @@ pub struct TaskView {
     pub project_id: Option<i64>,
 }
 
+/// Un élément de la liste principale : une tâche sans projet, ou un projet (son dossier).
+/// En JSON : `{ "kind": "task", "id": 3 }`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "lowercase")]
+pub enum Item {
+    Task(i64),
+    Project(i64),
+}
+
 /// Un projet tel que l'interface l'affiche. Ses tâches sont dans `Snapshot::tasks`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,6 +123,9 @@ pub struct Snapshot {
     pub tasks: Vec<TaskView>,
     /// Projets, dans l'ordre choisi (un nouveau projet arrive en tête).
     pub projects: Vec<ProjectView>,
+    /// Liste principale dans l'ordre affiché : projets et tâches sans projet mêlés,
+    /// puis les tâches sans projet terminées.
+    pub root: Vec<Item>,
 }
 
 impl Snapshot {
