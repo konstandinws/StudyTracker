@@ -128,7 +128,7 @@
 
 <div class="timer">
   <section class="clock-block" aria-label="Chrono principal">
-    <span class="label">Aujourd'hui · {formatDay(tracker.now)}</span>
+    <span class="label">{formatDay(tracker.now)}</span>
     <div class="clock-line">
       <div class="clock" class:paused={!tracker.running}>{formatClock(tracker.mainMs)}</div>
       <div class="play-slot">
@@ -175,16 +175,26 @@
     {:else}
       <p class="empty">Ajoute ta première tâche ci-dessous.</p>
     {/if}
-    <form class="add" onsubmit={addTask}>
-      <input
-        id="new-task"
-        bind:value={newTitle}
-        placeholder="+ Ajouter une tâche, puis Entrée"
-        maxlength="200"
-        autocomplete="off"
-        aria-label="Nouvelle tâche"
-      />
-    </form>
+    <div class="add-row">
+      <form class="add" onsubmit={addTask}>
+        <input
+          id="new-task"
+          bind:value={newTitle}
+          placeholder="+ Ajouter une tâche, puis Entrée"
+          maxlength="200"
+          autocomplete="off"
+          aria-label="Nouvelle tâche"
+        />
+      </form>
+      <button
+        class="new-project"
+        onclick={tracker.openNewProject}
+        title="Nouveau projet"
+        aria-label="Créer un projet"
+      >
+        <Icon name="folder-plus" size={18} />
+      </button>
+    </div>
   </section>
 </div>
 
@@ -340,6 +350,32 @@
   :global(body.dragging),
   :global(body.dragging *) {
     cursor: grabbing !important;
+  }
+
+  .add-row {
+    display: flex;
+    gap: 8px;
+  }
+
+  .add {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .new-project {
+    width: 40px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border-radius: 10px;
+    border: 1px dashed var(--line);
+    background: var(--surface);
+    color: var(--muted);
+  }
+
+  .new-project:hover {
+    border-style: solid;
+    color: var(--text);
   }
 
   .add input {

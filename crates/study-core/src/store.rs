@@ -3,7 +3,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::{Error, Result};
-use crate::model::{Settings, Snapshot, TaskView, ThemeMode};
+use crate::model::{ProjectView, Settings, Snapshot, TaskView, ThemeMode};
 use crate::schema;
 use crate::time::{Millis, local_day_bounds};
 
@@ -15,6 +15,7 @@ const META_HEARTBEAT: &str = "heartbeat";
 const SETTING_THEME: &str = "theme";
 
 const MAX_TITLE_CHARS: usize = 200;
+const MAX_DESCRIPTION_CHARS: usize = 1000;
 
 /// Segment encore ouvert : le chrono principal tourne.
 #[derive(Debug, Clone, Copy)]
@@ -105,16 +106,14 @@ impl Store {
 
     pub fn add_task(&mut self, title: &str, now: Millis) -> Result<i64> {
         let title = clean_title(title)?;
-        let position: i64 = self.conn.query_row(
-            "SELECT COALESCE(MAX(position), 0) + 1 FROM tasks",
-            [],
-            |row| row.get(0),
-        )?;
-        self.conn.execute(
-            "INSERT INTO tasks (title, position, created_at) VALUES (?1, ?2, ?3)",
-            params![title, position, now],
-        )?;
-        Ok(self.conn.last_insert_rowid())
+        insert_task(&self.conn, &title, None, now)
+    }
+
+    /// Ajoute une tâche à un projet. Elle apparaît aussi dans la liste principale.
+    pub fn add_project_task(&mut self, project_id: i64, title: &str, now: Millis) -> Result<i64> {
+        let title = clean_title(title)?;
+        ensure_project(&self.conn, project_id)?;
+        insert_task(&self.conn, &title, Some(project_id), now)
     }
 
     pub fn rename_task(&mut self, id: i64, title: &str) -> Result<()> {
@@ -167,6 +166,77 @@ impl Store {
         detach_task(&tx, Some(id), now)?;
         tx.execute(
             "UPDATE tasks SET deleted_at = ?1 WHERE id = ?2",
+            params![now, id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // Projets
+    // ------------------------------------------------------------------
+
+    /// Crée un projet avec ses premières tâches. Le projet commence à `now`.
+    /// Les tâches au titre vide sont ignorées.
+    pub fn create_project(
+        &mut self,
+        name: &str,
+        description: &str,
+        tasks: &[String],
+        now: Millis,
+    ) -> Result<i64> {
+        let name = clean_name(name)?;
+        let description = clean_description(description);
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO projects (name, description, created_at) VALUES (?1, ?2, ?3)",
+            params![name, description, now],
+        )?;
+        let id = tx.last_insert_rowid();
+        for title in tasks {
+            if let Ok(title) = clean_title(title) {
+                insert_task(&tx, &title, Some(id), now)?;
+            }
+        }
+        tx.commit()?;
+        Ok(id)
+    }
+
+    pub fn update_project(&mut self, id: i64, name: &str, description: &str) -> Result<()> {
+        let name = clean_name(name)?;
+        let description = clean_description(description);
+        let changed = self.conn.execute(
+            "UPDATE projects SET name = ?1, description = ?2 WHERE id = ?3 AND deleted_at IS NULL",
+            params![name, description, id],
+        )?;
+        if changed == 0 {
+            return Err(Error::ProjectNotFound(id));
+        }
+        Ok(())
+    }
+
+    /// Supprime un projet et ses tâches. Comme pour une tâche seule, le temps
+    /// reste compté et les noms restent visibles dans l'historique.
+    pub fn delete_project(&mut self, id: i64, now: Millis) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        ensure_project(&tx, id)?;
+        let task_ids: Vec<i64> = {
+            let mut stmt =
+                tx.prepare("SELECT id FROM tasks WHERE project_id = ?1 AND deleted_at IS NULL")?;
+            let ids = stmt
+                .query_map([id], |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<i64>>>()?;
+            ids
+        };
+        for task in task_ids {
+            detach_task(&tx, Some(task), now)?;
+        }
+        tx.execute(
+            "UPDATE tasks SET deleted_at = ?1 WHERE project_id = ?2 AND deleted_at IS NULL",
+            params![now, id],
+        )?;
+        tx.execute(
+            "UPDATE projects SET deleted_at = ?1 WHERE id = ?2",
             params![now, id],
         )?;
         tx.commit()?;
@@ -239,7 +309,7 @@ impl Store {
         )?;
 
         let mut stmt = self.conn.prepare(
-            "SELECT t.id, t.title, t.done, COALESCE(SUM(s.ended_at - s.started_at), 0)
+            "SELECT t.id, t.title, t.done, COALESCE(SUM(s.ended_at - s.started_at), 0), t.project_id
              FROM tasks t
              LEFT JOIN segments s ON s.task_id = t.id AND s.ended_at IS NOT NULL
              WHERE t.deleted_at IS NULL
@@ -253,6 +323,28 @@ impl Store {
                     title: row.get(1)?,
                     done: row.get(2)?,
                     closed_ms: row.get(3)?,
+                    project_id: row.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        let mut stmt = self.conn.prepare(
+            "SELECT p.id, p.name, p.description, p.created_at,
+                    COALESCE((SELECT SUM(s.ended_at - s.started_at)
+                              FROM segments s JOIN tasks t ON t.id = s.task_id
+                              WHERE t.project_id = p.id AND s.ended_at IS NOT NULL), 0)
+             FROM projects p
+             WHERE p.deleted_at IS NULL
+             ORDER BY p.created_at DESC, p.id DESC",
+        )?;
+        let projects = stmt
+            .query_map([], |row| {
+                Ok(ProjectView {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    description: row.get(2)?,
+                    created_at: row.get(3)?,
+                    closed_ms: row.get(4)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -266,6 +358,7 @@ impl Store {
             current_task_id,
             today_closed_ms,
             tasks,
+            projects,
         })
     }
 }
@@ -288,6 +381,31 @@ fn open_segment(conn: &Connection) -> Result<Option<OpenSegment>> {
             },
         )
         .optional()?)
+}
+
+/// Ajoute une tâche à la fin de la liste.
+fn insert_task(conn: &Connection, title: &str, project_id: Option<i64>, now: Millis) -> Result<i64> {
+    let position: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(position), 0) + 1 FROM tasks",
+        [],
+        |row| row.get(0),
+    )?;
+    conn.execute(
+        "INSERT INTO tasks (title, position, created_at, project_id) VALUES (?1, ?2, ?3, ?4)",
+        params![title, position, now, project_id],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Erreur si le projet n'existe pas (ou a été supprimé).
+fn ensure_project(conn: &Connection, id: i64) -> Result<()> {
+    conn.query_row(
+        "SELECT 1 FROM projects WHERE id = ?1 AND deleted_at IS NULL",
+        [id],
+        |_| Ok(()),
+    )
+    .optional()?
+    .ok_or(Error::ProjectNotFound(id))
 }
 
 fn insert_segment(conn: &Connection, task_id: Option<i64>, at: Millis) -> Result<()> {
@@ -389,6 +507,18 @@ fn clean_title(title: &str) -> Result<String> {
         return Err(Error::EmptyTitle);
     }
     Ok(title.chars().take(MAX_TITLE_CHARS).collect())
+}
+
+fn clean_name(name: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error::EmptyProjectName);
+    }
+    Ok(name.chars().take(MAX_TITLE_CHARS).collect())
+}
+
+fn clean_description(description: &str) -> String {
+    description.trim().chars().take(MAX_DESCRIPTION_CHARS).collect()
 }
 
 // ----------------------------------------------------------------------
@@ -583,6 +713,88 @@ mod tests {
         assert_eq!(s.settings().unwrap().theme, ThemeMode::Light);
         s.set_theme(ThemeMode::Dark).unwrap();
         assert_eq!(s.settings().unwrap().theme, ThemeMode::Dark);
+    }
+
+    fn project_task(s: &Store, project: i64, title: &str) -> i64 {
+        snap(s, 0)
+            .tasks
+            .iter()
+            .find(|t| t.project_id == Some(project) && t.title == title)
+            .unwrap()
+            .id
+    }
+
+    #[test]
+    fn a_project_groups_its_tasks_and_their_time() {
+        let mut s = store();
+        let tasks = ["Analyse".to_string(), "   ".to_string(), "Algèbre".to_string()];
+        let p = s.create_project("  Partiels  ", " Janvier ", &tasks, 5 * MIN).unwrap();
+
+        let state = snap(&s, 5 * MIN);
+        let project = &state.projects[0];
+        assert_eq!(project.name, "Partiels");
+        assert_eq!(project.description, "Janvier");
+        assert_eq!(project.created_at, 5 * MIN, "le projet commence à sa création");
+        let titles: Vec<&str> = state
+            .tasks
+            .iter()
+            .filter(|t| t.project_id == Some(p))
+            .map(|t| t.title.as_str())
+            .collect();
+        assert_eq!(titles, vec!["Analyse", "Algèbre"], "les tâches vides sont ignorées");
+
+        let analyse = project_task(&s, p, "Analyse");
+        let free = s.add_task("Hors projet", 5 * MIN).unwrap();
+        let probas = s.add_project_task(p, "Probas", 5 * MIN).unwrap();
+        s.start_task(analyse, 10 * MIN).unwrap();
+        s.start_task(free, 30 * MIN).unwrap();
+        s.start_task(probas, 40 * MIN).unwrap();
+
+        let state = snap(&s, 50 * MIN);
+        // 20 min d'Analyse + 10 min de Probas (en cours) ; le reste est hors projet
+        assert_eq!(state.project_ms(p), Some(30 * MIN));
+        assert_eq!(state.today_ms(), 40 * MIN);
+    }
+
+    #[test]
+    fn projects_are_listed_newest_first() {
+        let mut s = store();
+        let old = s.create_project("Ancien", "", &[], 0).unwrap();
+        let new = s.create_project("Récent", "", &[], MIN).unwrap();
+        let ids: Vec<i64> = snap(&s, MIN).projects.iter().map(|p| p.id).collect();
+        assert_eq!(ids, vec![new, old]);
+    }
+
+    #[test]
+    fn deleting_a_project_hides_its_tasks_but_keeps_the_time() {
+        let mut s = store();
+        let p = s.create_project("P", "", &["A".to_string()], 0).unwrap();
+        let a = project_task(&s, p, "A");
+        let b = s.add_task("B", 0).unwrap();
+        s.start_task(a, 0).unwrap();
+        s.delete_project(p, 10 * MIN).unwrap();
+
+        let state = snap(&s, 20 * MIN);
+        assert!(state.projects.is_empty());
+        assert_eq!(state.tasks.iter().map(|t| t.id).collect::<Vec<_>>(), vec![b]);
+        assert!(state.running, "le chrono principal continue");
+        assert_eq!(state.current_task_id, None);
+        assert_eq!(state.today_ms(), 20 * MIN);
+        assert!(matches!(s.add_project_task(p, "C", 0), Err(Error::ProjectNotFound(_))));
+        assert!(matches!(s.delete_project(p, 0), Err(Error::ProjectNotFound(_))));
+    }
+
+    #[test]
+    fn project_names_are_trimmed_and_must_not_be_empty() {
+        let mut s = store();
+        assert!(matches!(s.create_project("  ", "", &[], 0), Err(Error::EmptyProjectName)));
+        let p = s.create_project("P", "", &[], 0).unwrap();
+        s.update_project(p, " Mémoire ", " Chapitre 2 ").unwrap();
+        let project = &snap(&s, 0).projects[0];
+        assert_eq!(project.name, "Mémoire");
+        assert_eq!(project.description, "Chapitre 2");
+        assert!(matches!(s.update_project(p, " ", ""), Err(Error::EmptyProjectName)));
+        assert!(matches!(s.update_project(999, "x", ""), Err(Error::ProjectNotFound(999))));
     }
 
     #[test]

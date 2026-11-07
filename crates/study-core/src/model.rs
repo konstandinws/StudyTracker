@@ -74,6 +74,21 @@ pub struct TaskView {
     pub done: bool,
     /// Temps total passé sur la tâche, segment en cours exclu.
     pub closed_ms: Millis,
+    /// Projet de la tâche, s'il y en a un.
+    pub project_id: Option<i64>,
+}
+
+/// Un projet tel que l'interface l'affiche. Ses tâches sont dans `Snapshot::tasks`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectView {
+    pub id: i64,
+    pub name: String,
+    pub description: String,
+    /// Création du projet = son début.
+    pub created_at: Millis,
+    /// Temps passé sur ses tâches (supprimées comprises), segment en cours exclu.
+    pub closed_ms: Millis,
 }
 
 /// État complet envoyé à l'interface.
@@ -97,6 +112,8 @@ pub struct Snapshot {
     /// Temps du jour, segment en cours exclu.
     pub today_closed_ms: Millis,
     pub tasks: Vec<TaskView>,
+    /// Projets, du plus récent au plus ancien.
+    pub projects: Vec<ProjectView>,
 }
 
 impl Snapshot {
@@ -117,5 +134,19 @@ impl Snapshot {
             _ => 0,
         };
         Some(task.closed_ms + open)
+    }
+
+    /// Temps total d'un projet à l'instant `now`, segment en cours compris.
+    pub fn project_ms(&self, id: i64) -> Option<Millis> {
+        let project = self.projects.iter().find(|p| p.id == id)?;
+        let current_project = self
+            .current_task_id
+            .and_then(|task| self.tasks.iter().find(|t| t.id == task))
+            .and_then(|task| task.project_id);
+        let open = match (self.running, self.running_since) {
+            (true, Some(since)) if current_project == Some(id) => (self.now - since).max(0),
+            _ => 0,
+        };
+        Some(project.closed_ms + open)
     }
 }

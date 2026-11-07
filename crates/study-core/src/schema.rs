@@ -64,6 +64,19 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX day_task_totals_by_day ON day_task_totals (day);
     "#,
+    // v4 : projets. Une tâche peut appartenir à un projet.
+    r#"
+    CREATE TABLE projects (
+        id          INTEGER PRIMARY KEY,
+        name        TEXT    NOT NULL,
+        description TEXT    NOT NULL DEFAULT '',
+        created_at  INTEGER NOT NULL,   -- début du projet
+        deleted_at  INTEGER
+    );
+
+    ALTER TABLE tasks ADD COLUMN project_id INTEGER REFERENCES projects(id);
+    CREATE INDEX tasks_by_project ON tasks (project_id);
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> Result<()> {

@@ -9,7 +9,9 @@
     | 'close'
     | 'sun'
     | 'moon'
-    | 'grip';
+    | 'grip'
+    | 'folder'
+    | 'folder-plus';
 
   let { name, size = 16 }: { name: Name; size?: number } = $props();
 </script>
@@ -57,5 +59,12 @@
       <circle cx="9" cy={y} r="1.6" fill="currentColor" stroke="none" />
       <circle cx="15" cy={y} r="1.6" fill="currentColor" stroke="none" />
     {/each}
+  {:else if name === 'folder' || name === 'folder-plus'}
+    <path
+      d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6l2 2.2h7.4A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"
+    />
+    {#if name === 'folder-plus'}
+      <path d="M12 10.8v5.4M9.3 13.5h5.4" />
+    {/if}
   {/if}
 </svg>

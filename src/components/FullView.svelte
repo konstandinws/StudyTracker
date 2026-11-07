@@ -2,6 +2,8 @@
   import { tracker } from '../lib/tracker.svelte';
   import HistoryPanel from './HistoryPanel.svelte';
   import Icon from './Icon.svelte';
+  import ProjectDialog from './ProjectDialog.svelte';
+  import ProjectsPanel from './ProjectsPanel.svelte';
   import TimerPanel from './TimerPanel.svelte';
 </script>
 
@@ -14,6 +16,13 @@
         onclick={() => (tracker.view = 'timer')}
       >
         Chrono
+      </button>
+      <button
+        class="tab"
+        aria-pressed={tracker.view === 'projects'}
+        onclick={() => (tracker.view = 'projects')}
+      >
+        Projets
       </button>
       <button
         class="tab"
@@ -45,8 +54,17 @@
 
   {#if tracker.view === 'timer'}
     <TimerPanel />
+  {:else if tracker.view === 'projects'}
+    <ProjectsPanel />
   {:else}
     <HistoryPanel />
+  {/if}
+
+  {#if tracker.projectDialog !== null}
+    {@const target = tracker.projectDialog}
+    {#key target}
+      <ProjectDialog {target} />
+    {/key}
   {/if}
 
   {#if tracker.error}

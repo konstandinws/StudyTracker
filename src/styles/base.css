@@ -35,7 +35,8 @@ button:disabled {
   opacity: 0.4;
 }
 
-input {
+input,
+textarea {
   font: inherit;
   color: inherit;
   user-select: text;

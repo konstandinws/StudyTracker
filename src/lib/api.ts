@@ -11,12 +11,22 @@ export const api = {
 
   startTask: (id: number) => invoke<Snapshot>('start_task', { id }),
   stopTask: () => invoke<Snapshot>('stop_task'),
-  addTask: (title: string) => invoke<Snapshot>('add_task', { title }),
+  /** Ajoute une tâche, dans un projet si `projectId` est donné. */
+  addTask: (title: string, projectId?: number) =>
+    invoke<Snapshot>('add_task', { title, projectId }),
   renameTask: (id: number, title: string) => invoke<Snapshot>('rename_task', { id, title }),
   setTaskDone: (id: number, done: boolean) => invoke<Snapshot>('set_task_done', { id, done }),
   deleteTask: (id: number) => invoke<Snapshot>('delete_task', { id }),
   /** Range les tâches dans cet ordre. */
   reorderTasks: (ids: number[]) => invoke<Snapshot>('reorder_tasks', { ids }),
+
+  /** Crée un projet avec ses premières tâches. Il commence maintenant. */
+  createProject: (name: string, description: string, tasks: string[]) =>
+    invoke<Snapshot>('create_project', { name, description, tasks }),
+  updateProject: (id: number, name: string, description: string) =>
+    invoke<Snapshot>('update_project', { id, name, description }),
+  /** Supprime le projet et ses tâches (leur temps reste dans l'historique). */
+  deleteProject: (id: number) => invoke<Snapshot>('delete_project', { id }),
 
   setMiniMode: (on: boolean) => invoke<void>('set_mini_mode', { on }),
   getMiniMode: () => invoke<boolean>('get_mini_mode'),

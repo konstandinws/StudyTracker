@@ -39,6 +39,17 @@ export function formatLongDay(key: string): string {
   return longDayFormat.format(dateFromKey(key));
 }
 
+const dateFormat = new Intl.DateTimeFormat('fr-FR', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+
+/** → "7 novembre 2026" */
+export function formatDate(ms: number): string {
+  return dateFormat.format(ms);
+}
+
 /** "2026-11-06" → "ven. 6 nov." */
 export function formatShortDay(key: string): string {
   return dayFormat.format(dateFromKey(key));

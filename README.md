@@ -27,11 +27,11 @@ npm run tauri build        # → target/release/bundle/
 ## Organisation
 
 ```
-crates/study-core/   logique pure : segments de temps, tâches, SQLite (aucune dépendance UI)
+crates/study-core/   logique pure : segments de temps, tâches, projets, SQLite (aucune dépendance UI)
 src-tauri/           coquille Tauri : commandes appelées par l'interface, mode mini
 src/                 interface Svelte
   lib/               état (tracker.svelte.ts), appels Rust (api.ts), formats
-  components/        FullView, MiniView, TaskRow, Icon
+  components/        FullView, MiniView, TaskRow, ProjectsPanel, ProjectDialog, Icon
   styles/            variables de thème (theme.css) et base
 docs/                plan, architectures, comparaison Tauri / GPUI
 ```

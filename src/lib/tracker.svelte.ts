@@ -3,7 +3,7 @@
 import { api } from './api';
 import { dayKey } from './format';
 import { loadPeriod, periodBounds, savePeriod, type HistoryPeriod } from './period';
-import type { DayTotal, Snapshot, TaskView, ThemeMode } from './types';
+import type { DayTotal, ProjectView, Snapshot, TaskView, ThemeMode } from './types';
 
 const TICK_MS = 250;
 
@@ -18,7 +18,9 @@ class Tracker {
   error = $state<string | null>(null);
 
   /** Onglet affiché dans la grande fenêtre. */
-  view = $state<'timer' | 'history'>('timer');
+  view = $state<'timer' | 'projects' | 'history'>('timer');
+  /** Fenêtre de projet ouverte : 'new' pour en créer un, ou l'id du projet affiché. */
+  projectDialog = $state<'new' | number | null>(null);
   /** Période affichée dans l'historique (3, 6, 12 mois ou une année). */
   historyPeriod = $state<HistoryPeriod>(loadPeriod());
   /** Totaux des jours de la période (aujourd'hui tel qu'au dernier chargement). */
@@ -65,6 +67,22 @@ class Tracker {
     return task.closedMs;
   }
 
+  projects = $derived(this.snap?.projects ?? []);
+  private projectsById = $derived(new Map(this.projects.map((p) => [p.id, p])));
+
+  project(id: number | null): ProjectView | null {
+    return id === null ? null : (this.projectsById.get(id) ?? null);
+  }
+
+  /** Temps total d'un projet, segment en cours compris. */
+  projectMs(project: ProjectView): number {
+    const s = this.snap;
+    if (s?.running && s.runningSince !== null && this.currentTask?.projectId === project.id) {
+      return project.closedMs + Math.max(0, this.now - s.runningSince);
+    }
+    return project.closedMs;
+  }
+
   private started = false;
   private refreshing = false;
 
@@ -104,12 +122,15 @@ class Tracker {
     }
   }
 
-  private async apply(request: Promise<Snapshot>) {
+  /** Applique le nouvel état. Renvoie faux (et affiche l'erreur) si la commande a échoué. */
+  private async apply(request: Promise<Snapshot>): Promise<boolean> {
     try {
       this.snap = await request;
       this.error = null;
+      return true;
     } catch (error) {
       this.error = message(error);
+      return false;
     }
   }
 
@@ -136,7 +157,7 @@ class Tracker {
   toggleMain = () => this.apply(this.running ? api.pauseMain() : api.startMain());
   startTask = (id: number) => this.apply(api.startTask(id));
   stopTask = () => this.apply(api.stopTask());
-  addTask = (title: string) => this.apply(api.addTask(title));
+  addTask = (title: string, projectId?: number) => this.apply(api.addTask(title, projectId));
   renameTask = (id: number, title: string) => this.apply(api.renameTask(id, title));
   setDone = (id: number, done: boolean) => this.apply(api.setTaskDone(id, done));
   deleteTask = (id: number) => this.apply(api.deleteTask(id));
@@ -151,6 +172,16 @@ class Tracker {
     }
     return this.apply(api.reorderTasks(ids));
   };
+
+  openNewProject = () => (this.projectDialog = 'new');
+  openProject = (id: number) => (this.projectDialog = id);
+  closeProjectDialog = () => (this.projectDialog = null);
+
+  createProject = (name: string, description: string, tasks: string[]) =>
+    this.apply(api.createProject(name, description, tasks));
+  updateProject = (id: number, name: string, description: string) =>
+    this.apply(api.updateProject(id, name, description));
+  deleteProject = (id: number) => this.apply(api.deleteProject(id));
 
   /** Bascule clair ↔ sombre (à partir du thème affiché). */
   toggleTheme = async () => {
@@ -168,6 +199,7 @@ class Tracker {
   setMini = async (on: boolean) => {
     if (this.switchingMini || this.mini === on) return;
     this.switchingMini = true;
+    if (on) this.projectDialog = null;
     try {
       await api.setMiniMode(on);
       this.mini = on;

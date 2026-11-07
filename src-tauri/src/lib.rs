@@ -63,9 +63,21 @@ fn stop_task(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Snapshot> 
     mutate(&app, &state, |store, now| store.stop_task(now))
 }
 
+/// Ajoute une tâche, dans un projet si `project_id` est donné.
 #[tauri::command]
-fn add_task(app: AppHandle, state: State<'_, AppState>, title: String) -> CmdResult<Snapshot> {
-    mutate(&app, &state, |store, now| store.add_task(&title, now).map(|_| ()))
+fn add_task(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    title: String,
+    project_id: Option<i64>,
+) -> CmdResult<Snapshot> {
+    mutate(&app, &state, |store, now| {
+        match project_id {
+            Some(project) => store.add_project_task(project, &title, now),
+            None => store.add_task(&title, now),
+        }
+        .map(|_| ())
+    })
 }
 
 #[tauri::command]
@@ -97,6 +109,37 @@ fn reorder_tasks(app: AppHandle, state: State<'_, AppState>, ids: Vec<i64>) -> C
 #[tauri::command]
 fn delete_task(app: AppHandle, state: State<'_, AppState>, id: i64) -> CmdResult<Snapshot> {
     mutate(&app, &state, |store, now| store.delete_task(id, now))
+}
+
+/// Crée un projet avec ses premières tâches. Il commence maintenant.
+#[tauri::command]
+fn create_project(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+    description: String,
+    tasks: Vec<String>,
+) -> CmdResult<Snapshot> {
+    mutate(&app, &state, |store, now| {
+        store.create_project(&name, &description, &tasks, now).map(|_| ())
+    })
+}
+
+#[tauri::command]
+fn update_project(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    name: String,
+    description: String,
+) -> CmdResult<Snapshot> {
+    mutate(&app, &state, |store, _| store.update_project(id, &name, &description))
+}
+
+/// Supprime un projet et ses tâches (leur temps reste dans l'historique).
+#[tauri::command]
+fn delete_project(app: AppHandle, state: State<'_, AppState>, id: i64) -> CmdResult<Snapshot> {
+    mutate(&app, &state, |store, now| store.delete_project(id, now))
 }
 
 /// Totaux des jours entre `from` et `to` inclus ("2026-08-07"), pour la heatmap.
@@ -203,6 +246,9 @@ pub fn run() {
             set_task_done,
             reorder_tasks,
             delete_task,
+            create_project,
+            update_project,
+            delete_project,
             get_history,
             get_history_years,
             get_day_detail,

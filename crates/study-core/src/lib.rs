@@ -12,6 +12,8 @@ mod store;
 pub mod time;
 
 pub use error::{Error, Result};
-pub use model::{DayDetail, DayTask, DayTotal, Settings, Snapshot, TaskView, ThemeMode};
+pub use model::{
+    DayDetail, DayTask, DayTotal, ProjectView, Settings, Snapshot, TaskView, ThemeMode,
+};
 pub use store::Store;
 pub use time::Millis;

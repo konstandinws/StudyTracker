@@ -7,6 +7,19 @@ export interface TaskView {
   done: boolean;
   /** Temps total de la tâche, segment en cours exclu (ms). */
   closedMs: number;
+  /** Projet de la tâche, s'il y en a un. */
+  projectId: number | null;
+}
+
+/** Un projet. Ses tâches sont dans `Snapshot.tasks` (même `projectId`). */
+export interface ProjectView {
+  id: number;
+  name: string;
+  description: string;
+  /** Création du projet = son début (ms). */
+  createdAt: number;
+  /** Temps passé sur ses tâches, segment en cours exclu (ms). */
+  closedMs: number;
 }
 
 /** Total d'un jour, pour la heatmap. */
@@ -48,4 +61,6 @@ export interface Snapshot {
   /** Temps du jour, segment en cours exclu (ms). */
   todayClosedMs: number;
   tasks: TaskView[];
+  /** Du plus récent au plus ancien. */
+  projects: ProjectView[];
 }

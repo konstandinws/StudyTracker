@@ -8,13 +8,21 @@
     task,
     ongrab,
     onmove,
+    sortable = true,
+    showProject = true,
   }: {
     task: TaskView;
     /** Début d'un glisser-déposer depuis la poignée. */
     ongrab?: (event: PointerEvent) => void;
     /** Déplacement au clavier (flèches ↑/↓ sur la poignée). */
     onmove?: (direction: -1 | 1) => void;
+    /** Affiche la poignée de glisser-déposer. */
+    sortable?: boolean;
+    /** Affiche le nom du projet de la tâche. */
+    showProject?: boolean;
   } = $props();
+
+  const project = $derived(showProject ? tracker.project(task.projectId) : null);
 
   function onGripKey(event: KeyboardEvent) {
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
@@ -46,7 +54,10 @@
 
   function onEditKey(event: KeyboardEvent) {
     if (event.key === 'Enter') finishEditing();
-    else if (event.key === 'Escape') editing = false;
+    else if (event.key === 'Escape') {
+      event.preventDefault(); // dans la fenêtre de projet : annule le renommage, pas la fenêtre
+      editing = false;
+    }
   }
 
   // Suppression en deux clics, pour éviter les accidents.
@@ -66,8 +77,16 @@
   }
 </script>
 
-<div class="task" class:current={isCurrent} class:live={isLive} class:done={task.done}>
-  {#if task.done}
+<div
+  class="task"
+  class:current={isCurrent}
+  class:live={isLive}
+  class:done={task.done}
+  class:unsortable={!sortable}
+>
+  {#if !sortable}
+    <!-- pas de poignée, ni de place pour elle -->
+  {:else if task.done}
     <span></span>
   {:else}
     <button
@@ -101,8 +120,19 @@
       aria-label="Nouveau titre"
     />
   {:else}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span class="title" ondblclick={startEditing} title="Double-clic pour renommer">{task.title}</span>
+    <span class="name">
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <span class="title" ondblclick={startEditing} title="Double-clic pour renommer">{task.title}</span>
+      {#if project}
+        <button
+          class="project"
+          onclick={() => tracker.openProject(project.id)}
+          title="Projet : {project.name}"
+        >
+          {project.name}
+        </button>
+      {/if}
+    </span>
   {/if}
 
   <span class="time">{formatClock(tracker.taskMs(task))}</span>
@@ -145,6 +175,11 @@
     border-radius: 10px;
     background: var(--surface);
     border: 1px solid transparent;
+  }
+
+  .task.unsortable {
+    grid-template-columns: 20px minmax(0, 1fr) auto 28px auto;
+    padding-left: 12px;
   }
 
   .task.current {
@@ -192,10 +227,36 @@
     box-shadow: none;
   }
 
+  .name {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
   .title {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .project {
+    flex: none;
+    max-width: 45%;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .project:hover {
+    color: var(--text);
   }
 
   .done .title {

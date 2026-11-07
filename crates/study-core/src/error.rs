@@ -12,6 +12,12 @@ pub enum Error {
     #[error("le titre de la tâche est vide")]
     EmptyTitle,
 
+    #[error("projet introuvable (id {0})")]
+    ProjectNotFound(i64),
+
+    #[error("le nom du projet est vide")]
+    EmptyProjectName,
+
     #[error("jour invalide : {0} (format attendu : AAAA-MM-JJ)")]
     InvalidDay(String),
 }
