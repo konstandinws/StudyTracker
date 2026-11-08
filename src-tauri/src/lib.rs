@@ -21,6 +21,8 @@ const SETTINGS_CHANGED: &str = "settings-changed";
 const HISTORY_CHANGED: &str = "history-changed";
 const SPOTIFY_LOGIN_CLOSED: &str = "spotify-login-closed";
 const SPOTIFY_LOGIN_WINDOW: &str = "spotify-login";
+/// La fenêtre de l'app (tauri.conf.json).
+const MAIN_WINDOW: &str = "main";
 const SPOTIFY_LOGIN_URL: &str = "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F";
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(30);
 
@@ -390,14 +392,25 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("impossible de démarrer l'application")
-        .run(|app, event| {
+        .run(|app, event| match event {
+            // Fermeture en mode mini : on retient la place de la petite fenêtre.
+            RunEvent::WindowEvent {
+                label,
+                event: WindowEvent::CloseRequested { .. },
+                ..
+            } if label == MAIN_WINDOW => {
+                if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+                    window::before_close(&window);
+                }
+            }
             // Fermer l'app met le chrono en pause : le temps app fermée ne compte pas.
-            if let RunEvent::Exit = event {
+            RunEvent::Exit => {
                 if let Some(state) = app.try_state::<AppState>() {
                     if let Ok(mut store) = state.store.lock() {
                         let _ = store.pause_main(now_ms());
                     }
                 }
             }
+            _ => {}
         });
 }

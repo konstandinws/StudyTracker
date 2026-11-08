@@ -13,6 +13,8 @@ const META_PAUSED_TASK: &str = "paused_task";
 const META_HEARTBEAT: &str = "heartbeat";
 
 const SETTING_THEME: &str = "theme";
+/// Dernière place de la fenêtre en mode mini : « x,y » (pixels de l'écran).
+const SETTING_MINI_POSITION: &str = "mini_position";
 
 const MAX_TITLE_CHARS: usize = 200;
 const MAX_DESCRIPTION_CHARS: usize = 1000;
@@ -280,6 +282,18 @@ impl Store {
 
     pub fn set_theme(&mut self, theme: ThemeMode) -> Result<()> {
         set_setting(&self.conn, SETTING_THEME, theme.as_str())
+    }
+
+    /// Où était la fenêtre la dernière fois en mode mini (coin haut-gauche, en pixels).
+    pub fn mini_position(&self) -> Result<Option<(i32, i32)>> {
+        Ok(get_setting(&self.conn, SETTING_MINI_POSITION)?.and_then(|value| {
+            let (x, y) = value.split_once(',')?;
+            Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+        }))
+    }
+
+    pub fn set_mini_position(&mut self, x: i32, y: i32) -> Result<()> {
+        set_setting(&self.conn, SETTING_MINI_POSITION, &format!("{x},{y}"))
     }
 
     // ------------------------------------------------------------------
@@ -789,6 +803,17 @@ mod tests {
         assert_eq!(s.settings().unwrap().theme, ThemeMode::Light);
         s.set_theme(ThemeMode::Dark).unwrap();
         assert_eq!(s.settings().unwrap().theme, ThemeMode::Dark);
+    }
+
+    #[test]
+    fn the_mini_window_position_is_remembered() {
+        let mut s = store();
+        assert_eq!(s.mini_position().unwrap(), None);
+        s.set_mini_position(1650, 40).unwrap();
+        assert_eq!(s.mini_position().unwrap(), Some((1650, 40)));
+        // Écran à gauche de l'écran principal : coordonnées négatives.
+        s.set_mini_position(-1200, -8).unwrap();
+        assert_eq!(s.mini_position().unwrap(), Some((-1200, -8)));
     }
 
     fn project_task(s: &Store, project: i64, title: &str) -> i64 {
