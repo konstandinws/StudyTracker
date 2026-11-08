@@ -20,6 +20,8 @@
   --danger: #ff8f8f;
   --surface-solid: #222226;
   --shadow: rgba(0, 0, 0, 0.5);
+  --scrollbar: rgba(255, 255, 255, 0.16);
+  --scrollbar-hover: rgba(255, 255, 255, 0.3);
 
   /* Heatmap : vide, peu d'heures, beaucoup d'heures (comme GitHub en sombre) */
   --heat-0: rgba(255, 255, 255, 0.07);
@@ -49,6 +51,8 @@
   --danger: #c93c3c;
   --surface-solid: #ffffff;
   --shadow: rgba(0, 0, 0, 0.16);
+  --scrollbar: rgba(0, 0, 0, 0.18);
+  --scrollbar-hover: rgba(0, 0, 0, 0.32);
 
   /* Heatmap : vide, peu d'heures (vert clair), beaucoup d'heures (vert foncé) */
   --heat-0: #ebedf0;

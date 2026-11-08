@@ -47,6 +47,36 @@ textarea {
   outline-offset: 2px;
 }
 
+/* Barres de défilement : seulement le curseur, arrondi. Pas de fond, pas de flèches.
+   (Ne pas mettre scrollbar-width / scrollbar-color : ils annuleraient ce style.) */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar);
+  background-clip: padding-box;
+  border: 2px solid transparent; /* marge autour du curseur visible (6 px) */
+  border-radius: 10px;
+  min-height: 24px;
+}
+
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--scrollbar-hover);
+}
+
 /* Pendant un glisser-déposer (tâches, sons) : curseur « main fermée » partout. */
 body.dragging,
 body.dragging * {

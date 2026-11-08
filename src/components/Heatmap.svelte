@@ -202,7 +202,6 @@
     min-width: 0;
     overflow-x: auto;
     padding-bottom: 6px;
-    scrollbar-width: thin;
   }
 
   .weeks {
