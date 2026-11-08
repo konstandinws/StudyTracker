@@ -222,6 +222,16 @@ fn delete_track(state: State<'_, AppState>, id: i64) -> CmdResult<Music> {
     change_music(&state, |store| store.delete_track(id))
 }
 
+/// Range les sons d'une liste dans l'ordre donné (`playlist_id` absent : « Mes sons »).
+#[tauri::command]
+fn reorder_tracks(
+    state: State<'_, AppState>,
+    playlist_id: Option<i64>,
+    ids: Vec<i64>,
+) -> CmdResult<Music> {
+    change_music(&state, |store| store.reorder_tracks(playlist_id, &ids))
+}
+
 /// Durée d'un son, apprise par le lecteur.
 #[tauri::command]
 fn set_track_duration(state: State<'_, AppState>, id: i64, duration_ms: Millis) -> CmdResult<Music> {
@@ -366,6 +376,7 @@ pub fn run() {
             delete_playlist,
             add_track,
             delete_track,
+            reorder_tracks,
             set_track_duration,
             open_spotify_login,
             get_history,

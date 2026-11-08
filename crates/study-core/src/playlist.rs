@@ -160,6 +160,35 @@ impl Store {
         Ok(())
     }
 
+    /// Range les sons d'une liste (`None` : « Mes sons ») dans l'ordre de `ids`.
+    /// Les sons de la liste absents de `ids` gardent leur ordre, après ceux-ci ;
+    /// les ids d'autres listes sont ignorés.
+    pub fn reorder_tracks(&mut self, playlist_id: Option<i64>, ids: &[i64]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        if let Some(id) = playlist_id {
+            ensure_playlist(&tx, id)?;
+        }
+        let current: Vec<i64> = tx
+            .prepare("SELECT id FROM tracks WHERE playlist_id IS ?1 ORDER BY position, id")?
+            .query_map([playlist_id], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+
+        let mut order: Vec<i64> = Vec::with_capacity(current.len());
+        for &id in ids.iter().chain(&current) {
+            if current.contains(&id) && !order.contains(&id) {
+                order.push(id);
+            }
+        }
+        for (index, id) in order.iter().enumerate() {
+            tx.execute(
+                "UPDATE tracks SET position = ?1 WHERE id = ?2",
+                params![index as i64 + 1, id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Note la durée d'un son, apprise par le lecteur (pour toutes les listes où il est).
     pub fn set_track_duration(&mut self, id: i64, duration_ms: Millis) -> Result<()> {
         let changed = self.conn.execute(
@@ -320,6 +349,33 @@ mod tests {
         // Une image qui n'est pas en https est ignorée
         s.add_track(None, RICK, "x", "", Some("javascript:alert(1)"), 0).unwrap();
         assert_eq!(s.music().unwrap().tracks[2].thumbnail_url, None);
+    }
+
+    #[test]
+    fn sounds_can_be_reordered_within_their_list() {
+        let mut s = store();
+        let jazz = s.create_playlist("Jazz", 0).unwrap();
+        let a = s.add_track(None, RICK, "A", "", None, 0).unwrap();
+        let b = s.add_track(None, ZOO, "B", "", None, 0).unwrap();
+        let c = s.add_track(None, SPOTIFY_TRACK, "C", "", None, 0).unwrap();
+        let other = s.add_track(Some(jazz), RICK, "Jazz", "", None, 0).unwrap();
+
+        s.reorder_tracks(None, &[c, a, b]).unwrap();
+        assert_eq!(titles(&s, None), vec!["C", "A", "B"]);
+
+        // Sons oubliés : à la suite, dans leur ordre. Doublons et autres listes : ignorés.
+        s.reorder_tracks(None, &[b, b, other]).unwrap();
+        assert_eq!(titles(&s, None), vec!["B", "C", "A"]);
+        assert_eq!(titles(&s, Some(jazz)), vec!["Jazz"]);
+
+        // Un nouveau son arrive toujours à la fin.
+        s.add_track(None, "youtube:jNQXAC9IVRx", "D", "", None, 0).unwrap();
+        assert_eq!(titles(&s, None), vec!["B", "C", "A", "D"]);
+
+        assert!(matches!(
+            s.reorder_tracks(Some(999), &[a]),
+            Err(Error::PlaylistNotFound(999))
+        ));
     }
 
     #[test]

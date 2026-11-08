@@ -47,6 +47,9 @@ export const api = {
     thumbnailUrl: string | null,
   ) => invoke<Music>('add_track', { playlistId, uri, title, author, thumbnailUrl }),
   deleteTrack: (id: number) => invoke<Music>('delete_track', { id }),
+  /** Range les sons d'une liste (`playlistId` null : « Mes sons ») dans l'ordre de `ids`. */
+  reorderTracks: (playlistId: number | null, ids: number[]) =>
+    invoke<Music>('reorder_tracks', { playlistId, ids }),
   setTrackDuration: (id: number, durationMs: number) =>
     invoke<Music>('set_track_duration', { id, durationMs }),
   /** Fenêtre de connexion à Spotify (titres en entier au lieu d'extraits de 30 s). */

@@ -1,10 +1,12 @@
 <script lang="ts">
   // Onglet Playlist : le lecteur (miniature, temps, barre, commandes, volume), le choix
   // de la liste (« Mes sons » ou une playlist), l'ajout d'un lien YouTube ou Spotify,
-  // puis les sons de la liste. Cliquer un son le lance.
+  // puis les sons de la liste. Cliquer un son le lance ; sa poignée le déplace.
+  import { onDestroy, tick } from 'svelte';
+  import { move } from '../lib/animate';
   import { formatMedia } from '../lib/format';
   import { subtitleOf, thumbnailOf } from '../lib/music';
-  import { player } from '../lib/player.svelte';
+  import { player, type ListId } from '../lib/player.svelte';
   import Icon from './Icon.svelte';
   import PlaylistPicker from './PlaylistPicker.svelte';
   import VolumeSlider from './VolumeSlider.svelte';
@@ -60,6 +62,165 @@
 
   function thumbBroken(uri: string) {
     brokenThumbs[uri] = true;
+  }
+
+  // ---------- Glisser-déposer des sons ----------
+  // Comme pour les tâches : le son saisi par sa poignée suit la souris ; dès qu'il passe
+  // la moitié d'un voisin, l'ordre change et les autres glissent à leur place.
+  // Au lâcher, le nouvel ordre est enregistré.
+
+  const EDGE_PX = 32; // près du haut ou du bas de la liste : défilement automatique
+  const SCROLL_PX_PER_MS = 0.5; // vitesse maximale du défilement automatique (500 px/s)
+
+  let listEl = $state<HTMLElement>();
+  let dragId = $state<number | null>(null); // son glissé
+  let dragOrder = $state<number[]>([]); // ordre provisoire de la liste (lui compris)
+  let dragOffset = $state(0); // décalage vertical du son glissé
+  let dragList: ListId = null; // liste où il a été saisi
+  let startOrder: number[] = [];
+  let grabDelta = 0; // où le son a été saisi, depuis son bord haut
+  let pointer: PointerEvent | null = null; // dernière position du pointeur pendant le glisser
+  let scrollFrame = 0;
+  let lastFrame = 0;
+  let scrollCarry = 0; // fraction de pixel pas encore défilée
+
+  /** Sons affichés : pendant un glisser, dans l'ordre provisoire. */
+  const tracks = $derived.by(() => {
+    if (dragId === null) return player.listTracks;
+    const byId = new Map(player.listTracks.map((track) => [track.id, track]));
+    return dragOrder.map((id) => byId.get(id)).filter((track) => track !== undefined);
+  });
+
+  function elOf(id: number) {
+    return listEl?.querySelector<HTMLElement>(`[data-id="${id}"]`) ?? null;
+  }
+
+  // offsetTop (mesuré depuis la liste, en position: relative) ignore les animations en cours.
+  const middleOf = (el: HTMLElement) => el.offsetTop + el.offsetHeight / 2;
+
+  /** Position du pointeur dans le contenu de la liste (défilement compris). */
+  function pointerY(event: PointerEvent): number {
+    if (!listEl) return 0;
+    return event.clientY - listEl.getBoundingClientRect().top + listEl.scrollTop;
+  }
+
+  /** Décalage qui garde le son sous le pointeur, sans sortir du contenu de la liste
+   *  (sinon il agrandit la zone à faire défiler et la liste défile sans fin). */
+  function offsetFor(el: HTMLElement, top: number): number {
+    const last = listEl?.lastElementChild as HTMLElement | null;
+    const bottom = last ? last.offsetTop + last.offsetHeight : 0;
+    return Math.max(0, Math.min(top, bottom - el.offsetHeight)) - el.offsetTop;
+  }
+
+  /** À chaque image pendant un glisser : fait défiler la liste si le pointeur approche
+   *  de son haut ou de son bas, plus vite à l'approche du bord. */
+  function scrollLoop(time: number) {
+    scrollFrame = requestAnimationFrame(scrollLoop);
+    const elapsed = lastFrame ? Math.min(time - lastFrame, 50) : 0;
+    lastFrame = time;
+    if (!listEl || !pointer) return;
+
+    const box = listEl.getBoundingClientRect();
+    const y = pointer.clientY;
+    const depth =
+      y < box.top + EDGE_PX
+        ? y - (box.top + EDGE_PX)
+        : y > box.bottom - EDGE_PX
+          ? y - (box.bottom - EDGE_PX)
+          : 0;
+    if (depth === 0) {
+      scrollCarry = 0;
+      return;
+    }
+    scrollCarry += Math.max(-1, Math.min(1, depth / EDGE_PX)) * SCROLL_PX_PER_MS * elapsed;
+    const step = Math.trunc(scrollCarry);
+    if (step === 0) return;
+    scrollCarry -= step;
+    const before = listEl.scrollTop;
+    listEl.scrollTop += step;
+    // Le contenu a bougé sous le pointeur : on replace le son glissé.
+    if (listEl.scrollTop !== before) onDragMove(pointer);
+  }
+
+  function grab(id: number, event: PointerEvent) {
+    if (event.button !== 0 || !listEl) return;
+    const el = elOf(id);
+    if (!el) return;
+    event.preventDefault();
+    dragList = player.listId;
+    startOrder = player.listTracks.map((track) => track.id);
+    dragOrder = [...startOrder];
+    dragId = id;
+    dragOffset = 0;
+    grabDelta = pointerY(event) - el.offsetTop;
+    pointer = null;
+    lastFrame = 0;
+    scrollCarry = 0;
+    scrollFrame = requestAnimationFrame(scrollLoop);
+    document.body.classList.add('dragging');
+    window.addEventListener('pointermove', onDragMove);
+    window.addEventListener('pointerup', onDragEnd);
+    window.addEventListener('pointercancel', onDragEnd);
+  }
+
+  async function onDragMove(event: PointerEvent) {
+    if (dragId === null) return;
+    const el = elOf(dragId);
+    if (!el) return;
+    pointer = event;
+
+    const top = pointerY(event) - grabDelta;
+    const middle = top + el.offsetHeight / 2;
+    // Nouvelle place : nombre de voisins dont le milieu est au-dessus.
+    const others = dragOrder.filter((id) => id !== dragId);
+    const index = others.filter((id) => {
+      const other = elOf(id);
+      return other !== null && middleOf(other) < middle;
+    }).length;
+    if (index !== dragOrder.indexOf(dragId)) {
+      others.splice(index, 0, dragId);
+      dragOrder = others;
+      await tick();
+    }
+
+    if (dragId === null) return; // lâché pendant l'attente
+    const current = elOf(dragId);
+    if (current) dragOffset = offsetFor(current, top);
+  }
+
+  function stopDragging() {
+    window.removeEventListener('pointermove', onDragMove);
+    window.removeEventListener('pointerup', onDragEnd);
+    window.removeEventListener('pointercancel', onDragEnd);
+    cancelAnimationFrame(scrollFrame);
+    pointer = null;
+    document.body.classList.remove('dragging');
+  }
+
+  function onDragEnd() {
+    stopDragging();
+    const id = dragId;
+    const order = dragOrder;
+    dragId = null;
+    dragOrder = [];
+    dragOffset = 0;
+    if (id !== null && order.join(',') !== startOrder.join(',')) player.reorder(dragList, order);
+  }
+
+  onDestroy(stopDragging);
+
+  /** Flèches ↑/↓ sur une poignée : monte ou descend le son d'un cran. */
+  async function onGripKey(id: number, event: KeyboardEvent) {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    const ids = player.listTracks.map((track) => track.id);
+    const from = ids.indexOf(id);
+    const to = from + (event.key === 'ArrowUp' ? -1 : 1);
+    if (from < 0 || to < 0 || to >= ids.length) return;
+    [ids[from], ids[to]] = [ids[to], ids[from]];
+    player.reorder(player.listId, ids);
+    await tick();
+    elOf(id)?.querySelector<HTMLElement>('.grip')?.focus(); // le focus suit le son
   }
 </script>
 
@@ -198,11 +359,28 @@
     {/if}
   </div>
   {#if player.listTracks.length > 0}
-    <ul class="list">
-      {#each player.listTracks as track (track.id)}
+    <ul class="list" bind:this={listEl}>
+      {#each tracks as track (track.id)}
         {@const isCurrent = track.id === player.currentId}
         {@const thumb = brokenThumbs[track.uri] ? null : thumbnailOf(track)}
-        <li class="track" class:current={isCurrent} class:live={isCurrent && player.playing}>
+        <li
+          class="track"
+          class:current={isCurrent}
+          class:live={isCurrent && player.playing}
+          class:dragged={dragId === track.id}
+          data-id={track.id}
+          style:transform={dragId === track.id ? `translateY(${dragOffset}px)` : null}
+          animate:move={{ duration: dragId === track.id ? 0 : 160 }}
+        >
+          <button
+            class="grip"
+            aria-label="Déplacer « {track.title} » (glisser, ou flèches haut et bas)"
+            title="Glisser pour déplacer"
+            onpointerdown={(event) => grab(track.id, event)}
+            onkeydown={(event) => onGripKey(track.id, event)}
+          >
+            <Icon name="grip" size={14} />
+          </button>
           <button class="row" onclick={() => choose(track.id)} title="Lire « {track.title} »">
             <span class="thumb">
               <Icon name="music" size={14} />
@@ -536,6 +714,8 @@
   /* ---------- Liste ---------- */
 
   .list {
+    /* position: relative → positions (offsetTop) mesurées depuis la liste */
+    position: relative;
     list-style: none;
     margin: 0;
     padding: 0 2px 0 0;
@@ -549,13 +729,39 @@
 
   .track {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 28px;
+    grid-template-columns: 16px minmax(0, 1fr) 28px;
     align-items: center;
-    gap: 4px;
-    padding-right: 6px;
+    gap: 2px;
+    padding: 0 6px 0 4px;
     border-radius: 10px;
     background: var(--surface);
     border: 1px solid transparent;
+    /* au lâcher, le son glisse jusqu'à sa place */
+    transition: transform 0.15s ease;
+  }
+
+  .track.dragged {
+    position: relative;
+    z-index: 2;
+    transition: none;
+    filter: drop-shadow(0 8px 16px var(--shadow));
+  }
+
+  .grip {
+    width: 16px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    border-radius: 4px;
+    color: var(--muted);
+    cursor: grab;
+    touch-action: none; /* le glisser ne fait pas défiler la liste */
+    opacity: 0.55;
+  }
+
+  .track:hover .grip,
+  .grip:focus-visible {
+    opacity: 1;
   }
 
   .track.current {
@@ -572,7 +778,7 @@
     grid-template-columns: 64px minmax(0, 1fr) auto;
     align-items: center;
     gap: 10px;
-    padding: 6px 4px 6px 6px;
+    padding: 6px 4px;
     text-align: left;
   }
 

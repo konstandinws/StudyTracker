@@ -47,6 +47,12 @@ textarea {
   outline-offset: 2px;
 }
 
+/* Pendant un glisser-déposer (tâches, sons) : curseur « main fermée » partout. */
+body.dragging,
+body.dragging * {
+  cursor: grabbing !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;

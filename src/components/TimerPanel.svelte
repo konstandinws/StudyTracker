@@ -593,12 +593,6 @@
     filter: drop-shadow(0 8px 16px var(--shadow));
   }
 
-  /* pendant un glisser : curseur « main fermée » partout, pas de sélection de texte */
-  :global(body.dragging),
-  :global(body.dragging *) {
-    cursor: grabbing !important;
-  }
-
   .add-row {
     display: flex;
     gap: 8px;

@@ -233,6 +233,27 @@ class Player {
     }
   };
 
+  /** Range les sons d'une liste dans l'ordre de `ids`. Montré tout de suite, puis enregistré.
+   *  « Suivant » et « Précédent » suivent ce nouvel ordre. */
+  reorder = async (listId: ListId, ids: number[]) => {
+    const own = this.tracks.filter((track) => track.playlistId === listId);
+    const byId = new Map(own.map((track) => [track.id, track]));
+    const ordered = ids.map((id) => byId.get(id)).filter((track) => track !== undefined);
+    const rest = own.filter((track) => !ordered.includes(track));
+    this.tracks = [
+      ...this.tracks.filter((track) => track.playlistId !== listId),
+      ...ordered,
+      ...rest,
+    ];
+    if (await this.change(api.reorderTracks(listId, ids))) return;
+    // Pas enregistré : on remet l'ordre d'avant.
+    try {
+      this.applyMusic(await api.getMusic());
+    } catch {
+      // l'erreur est déjà affichée
+    }
+  };
+
   // ---------- Lecture ----------
 
   playTrack = async (id: number) => {
