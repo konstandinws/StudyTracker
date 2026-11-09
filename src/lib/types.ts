@@ -63,6 +63,17 @@ export interface TrackView {
   durationMs: number | null;
 }
 
+/** Une vidéo trouvée par la recherche YouTube. */
+export interface SearchResult {
+  videoId: string;
+  title: string;
+  /** Nom de la chaîne. */
+  author: string;
+  /** null pour un direct. */
+  durationMs: number | null;
+  live: boolean;
+}
+
 /** Une playlist créée par l'utilisateur. */
 export interface PlaylistView {
   id: number;

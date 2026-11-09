@@ -4,6 +4,7 @@
 //! à toutes les fenêtres avec l'événement `state-changed`.
 
 mod window;
+mod youtube;
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -381,6 +382,7 @@ pub fn run() {
             reorder_tracks,
             set_track_duration,
             open_spotify_login,
+            youtube::search_youtube,
             get_history,
             get_history_years,
             get_day_detail,

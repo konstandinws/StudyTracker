@@ -25,6 +25,19 @@ export function parseLink(link: string): string | null {
   return videoId ? `youtube:${videoId}` : null;
 }
 
+/**
+ * Le texte tapé ressemble-t-il à un lien (même mal copié) ? Sinon, c'est un titre à
+ * chercher sur YouTube. Un identifiant de vidéo seul compte comme un titre : « Unstoppable »
+ * a aussi 11 lettres.
+ */
+export function looksLikeLink(text: string): boolean {
+  const word = text.trim();
+  return (
+    !/\s/.test(word) &&
+    /:\/\/|^spotify:|youtube\.com|youtu\.be|spotify\.com|spotify\.link|spoti\.fi/i.test(word)
+  );
+}
+
 /** Pourquoi un lien n'a pas été reconnu. */
 export function linkError(link: string): string {
   if (/spotify\.link|spoti\.fi/i.test(link)) {

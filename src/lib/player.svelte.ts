@@ -15,8 +15,8 @@ import {
   type Source,
 } from './music';
 import { isSingle, PREVIEW_MAX_MS, SpotifyEngine } from './spotify';
-import type { Music, PlaylistView, TrackView } from './types';
-import { YouTubeEngine } from './youtube';
+import type { Music, PlaylistView, SearchResult, TrackView } from './types';
+import { NOT_EMBEDDABLE, YouTubeEngine } from './youtube';
 
 const TICK_MS = 250; // le temps affiché avance entre deux nouvelles du lecteur
 const SKIP_AFTER_ERROR_MS = 1500; // son illisible : on passe au suivant après ce délai
@@ -101,6 +101,13 @@ class Player {
   /** Erreur lors d'un ajout ou d'un changement de playlist. */
   addError = $state<string | null>(null);
   adding = $state(false);
+  /** Résultats de la recherche YouTube (null : pas de recherche affichée). */
+  results = $state<SearchResult[] | null>(null);
+  /** Texte de la recherche affichée (ou en cours). */
+  searchQuery = $state('');
+  searching = $state(false);
+  /** Vidéos trouvées que YouTube refuse de lire dans l'app : grisées dans les résultats. */
+  blocked = $state<Record<string, boolean>>({});
   /** Position du curseur de volume : 0 (coupé) à 100. La source reçoit `outputVolume(volume)`. */
   volume = $state(loadVolume());
 
@@ -132,6 +139,8 @@ class Player {
   private loadTimer = 0;
   private learning: number | null = null;
   private started = false;
+  /** Numéro de la dernière recherche : la réponse d'une recherche dépassée est ignorée. */
+  private searchSeq = 0;
 
   /** Cadre (invisible) où les lecteurs des sources seront créés. */
   attach(host: HTMLElement) {
@@ -204,18 +213,51 @@ class Player {
       this.addError = 'Ce son est déjà dans cette liste.';
       return false;
     }
-    this.adding = true;
+    return (await this.addUri(uri)) !== null;
+  };
+
+  /** Cherche des vidéos YouTube : elles s'affichent dans `results`. */
+  search = async (query: string) => {
+    const text = query.trim();
+    if (!text) return;
+    const seq = ++this.searchSeq;
+    this.addError = null;
+    this.searchQuery = text;
+    this.searching = true;
     try {
-      const info = await fetchLinkInfo(uri);
-      return await this.change(
-        api.addTrack(this.listId, uri, info.title, info.author, info.thumbnailUrl),
-      );
+      const results = await api.searchYouTube(text);
+      if (seq === this.searchSeq) this.results = results;
     } catch (error) {
+      if (seq !== this.searchSeq) return;
+      this.results = null;
       this.addError = message(error);
-      return false;
     } finally {
-      this.adding = false;
+      if (seq === this.searchSeq) this.searching = false;
     }
+  };
+
+  /** Ferme les résultats de la recherche (et oublie une recherche en cours). */
+  closeSearch = () => {
+    this.searchSeq++;
+    this.results = null;
+    this.searchQuery = '';
+    this.searching = false;
+  };
+
+  /** Ajoute une vidéo trouvée à la liste affichée, et la lance. Déjà dans la liste : la lance.
+   *  Vrai si elle est lancée. */
+  playFound = async (result: SearchResult): Promise<boolean> => {
+    this.addError = null;
+    const uri = `youtube:${result.videoId}`;
+    const id =
+      this.listTracks.find((track) => track.uri === uri)?.id ?? (await this.addUri(uri));
+    if (id === null) {
+      if (this.addError === NOT_EMBEDDABLE) this.blocked[result.videoId] = true;
+      return false;
+    }
+    this.closeSearch();
+    this.playTrack(id);
+    return true;
   };
 
   remove = async (id: number) => {
@@ -384,6 +426,27 @@ class Player {
   }
 
   // ---------- Interne ----------
+
+  /** Demande le titre du son à sa source (ce qui vérifie qu'il est lisible), puis l'ajoute
+   *  à la liste affichée. Renvoie son id, ou null (erreur dans `addError`). */
+  private async addUri(uri: string): Promise<number | null> {
+    const listId = this.listId;
+    this.adding = true;
+    try {
+      const info = await fetchLinkInfo(uri);
+      const added = await this.change(
+        api.addTrack(listId, uri, info.title, info.author, info.thumbnailUrl),
+      );
+      if (!added) return null;
+      const track = this.tracks.find((t) => t.playlistId === listId && t.uri === uri);
+      return track?.id ?? null;
+    } catch (error) {
+      this.addError = message(error);
+      return null;
+    } finally {
+      this.adding = false;
+    }
+  }
 
   /** Applique un changement de la musique ; en cas d'échec, montre l'erreur et renvoie faux. */
   private async change(request: Promise<Music>): Promise<boolean> {

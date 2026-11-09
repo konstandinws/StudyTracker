@@ -1,19 +1,26 @@
 <script lang="ts">
   // Onglet Playlist : le lecteur (miniature, temps, barre, commandes, volume), le choix
-  // de la liste (« Mes sons » ou une playlist), l'ajout d'un lien YouTube ou Spotify,
-  // puis les sons de la liste. Cliquer un son le lance ; sa poignée le déplace.
+  // de la liste (« Mes sons » ou une playlist), le champ d'ajout, puis les sons de la liste.
+  // Cliquer un son le lance ; sa poignée le déplace.
+  // Le champ d'ajout prend un lien YouTube ou Spotify, ou un titre : il est alors cherché
+  // sur YouTube, et les résultats remplacent la liste. Cliquer un résultat l'ajoute à la
+  // liste et le lance (au clavier : ↑ ↓ pour choisir, Entrée pour lancer, Échap pour fermer).
   import { onDestroy, tick } from 'svelte';
   import { move } from '../lib/animate';
   import { formatMedia } from '../lib/format';
-  import { subtitleOf, thumbnailOf } from '../lib/music';
+  import { looksLikeLink, subtitleOf, thumbnailOf } from '../lib/music';
   import { player, type ListId } from '../lib/player.svelte';
+  import type { SearchResult } from '../lib/types';
+  import { NOT_EMBEDDABLE, thumbnailUrl } from '../lib/youtube';
   import Icon from './Icon.svelte';
   import PlaylistPicker from './PlaylistPicker.svelte';
   import VolumeSlider from './VolumeSlider.svelte';
 
   const SKIP_MS = 5000; // flèches ← → sur la barre
 
-  let link = $state('');
+  /** Texte du champ d'ajout : un lien, ou un titre à chercher. */
+  let entry = $state('');
+  let entryEl = $state<HTMLInputElement>();
   /** Images introuvables (par URI de son) : on affiche l'icône à la place. */
   let brokenThumbs = $state<Record<string, boolean>>({});
 
@@ -36,9 +43,65 @@
   const noVolumeHint = 'Spotify ne permet pas de régler le volume depuis l’app : utilise celui de Windows.';
   const listName = $derived(player.list?.name ?? 'Mes sons');
 
-  async function add(event: SubmitEvent) {
+  // ---------- Ajout : lien, ou recherche YouTube ----------
+
+  let resultsEl = $state<HTMLElement>();
+  /** Résultat en surbrillance : Entrée le lance. */
+  let highlighted = $state(0);
+
+  const searchOpen = $derived(player.searching || player.results !== null);
+  const results = $derived(player.results ?? []);
+  const listUris = $derived(new Set(player.listTracks.map((track) => track.uri)));
+
+  /** Entrée : ajoute le lien ; sinon cherche le titre ; ou, si c'est déjà la recherche
+   *  affichée, lance le résultat en surbrillance. */
+  async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (await player.add(link)) link = '';
+    const text = entry.trim();
+    if (!text || player.adding) return;
+    if (looksLikeLink(text)) {
+      player.closeSearch();
+      const refocus = document.activeElement === entryEl;
+      if (await player.add(text)) entry = '';
+      if (refocus) refocusEntry();
+      return;
+    }
+    const shownSearch = !player.searching && text === player.searchQuery;
+    const chosen = shownSearch ? results[highlighted] : undefined;
+    if (chosen) {
+      await pick(chosen);
+      return;
+    }
+    highlighted = 0;
+    await player.search(text);
+    resultsEl?.scrollTo(0, 0);
+  }
+
+  async function pick(result: SearchResult) {
+    if (player.adding) return;
+    const refocus = document.activeElement === entryEl;
+    if (await player.playFound(result)) entry = '';
+    if (refocus) refocusEntry();
+  }
+
+  /** Le champ est désactivé pendant un ajout : il perd le focus, on le lui rend. */
+  async function refocusEntry() {
+    await tick();
+    entryEl?.focus();
+  }
+
+  async function onEntryKey(event: KeyboardEvent) {
+    if (event.key === 'Escape' && searchOpen) {
+      event.preventDefault();
+      player.closeSearch();
+      return;
+    }
+    if (results.length === 0 || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+    event.preventDefault();
+    const step = event.key === 'ArrowDown' ? 1 : -1;
+    highlighted = (highlighted + step + results.length) % results.length;
+    await tick();
+    resultsEl?.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
   }
 
   function seekAt(event: PointerEvent) {
@@ -207,7 +270,10 @@
     if (id !== null && order.join(',') !== startOrder.join(',')) player.reorder(dragList, order);
   }
 
-  onDestroy(stopDragging);
+  onDestroy(() => {
+    stopDragging();
+    player.closeSearch();
+  });
 
   /** Flèches ↑/↓ sur une poignée : monte ou descend le son d'un cran. */
   async function onGripKey(id: number, event: KeyboardEvent) {
@@ -237,7 +303,7 @@
         <span class="label" class:on={player.status === 'playing'}>{label}</span>
         <span class="title">{shown?.title ?? 'Aucun son'}</span>
         <span class="author">
-          {shown ? subtitleOf(shown) : 'Colle un lien YouTube ou Spotify ci-dessous.'}
+          {shown ? subtitleOf(shown) : 'Cherche un titre ou colle un lien ci-dessous.'}
         </span>
         {#if player.error}
           <span class="error" role="alert">{player.error}</span>
@@ -333,85 +399,149 @@
 
   <PlaylistPicker />
 
-  <form class="add" onsubmit={add}>
+  <form class="add" onsubmit={submit}>
     <input
-      bind:value={link}
+      bind:this={entryEl}
+      bind:value={entry}
       oninput={() => (player.addError = null)}
-      placeholder={player.adding ? 'Ajout…' : `+ Ajouter un lien YouTube ou Spotify à « ${listName} »`}
+      onkeydown={onEntryKey}
+      placeholder={player.adding
+        ? 'Ajout…'
+        : '+ Chercher un titre, ou coller un lien YouTube / Spotify'}
       disabled={player.adding}
       autocomplete="off"
       spellcheck="false"
-      aria-label="Lien YouTube ou Spotify à ajouter"
+      aria-label="Titre à chercher sur YouTube, ou lien YouTube ou Spotify à ajouter"
     />
   </form>
   {#if player.addError}
     <p class="add-error" role="alert">{player.addError}</p>
   {/if}
 
-  <div class="list-head">
-    <h2 class="label">
-      {listName}{player.listTracks.length > 0 ? ` · ${player.listTracks.length}` : ''}
-    </h2>
-    {#if player.listTracks.length > 0}
-      <button class="play-list" onclick={() => player.playList(player.listId)}>
-        <Icon name="play" size={11} /> Tout lire
+  {#if searchOpen}
+    <div class="list-head">
+      <h2 class="label">
+        {player.searching
+          ? 'Recherche…'
+          : `Résultats YouTube${results.length > 0 ? ` · ${results.length}` : ''}`}
+      </h2>
+      <button class="play-list" onclick={player.closeSearch} title="Revenir à la liste (Échap)">
+        <Icon name="close" size={11} /> Fermer
       </button>
-    {/if}
-  </div>
-  {#if player.listTracks.length > 0}
-    <ul class="list" bind:this={listEl}>
-      {#each tracks as track (track.id)}
-        {@const isCurrent = track.id === player.currentId}
-        {@const thumb = brokenThumbs[track.uri] ? null : thumbnailOf(track)}
-        <li
-          class="track"
-          class:current={isCurrent}
-          class:live={isCurrent && player.playing}
-          class:dragged={dragId === track.id}
-          data-id={track.id}
-          style:transform={dragId === track.id ? `translateY(${dragOffset}px)` : null}
-          animate:move={{ duration: dragId === track.id ? 0 : 160 }}
-        >
-          <button
-            class="grip"
-            aria-label="Déplacer « {track.title} » (glisser, ou flèches haut et bas)"
-            title="Glisser pour déplacer"
-            onpointerdown={(event) => grab(track.id, event)}
-            onkeydown={(event) => onGripKey(track.id, event)}
-          >
-            <Icon name="grip" size={14} />
-          </button>
-          <button class="row" onclick={() => choose(track.id)} title="Lire « {track.title} »">
-            <span class="thumb">
-              <Icon name="music" size={14} />
-              {#if thumb}
-                <img src={thumb} alt="" loading="lazy" onerror={() => thumbBroken(track.uri)} />
+    </div>
+    {#if results.length > 0}
+      <ul class="list" class:stale={player.searching} bind:this={resultsEl}>
+        {#each results as result, index (result.videoId)}
+          {@const uri = `youtube:${result.videoId}`}
+          {@const blocked = player.blocked[result.videoId] ?? false}
+          <li class="result" class:active={index === highlighted} class:blocked>
+            <button
+              class="row"
+              onclick={() => pick(result)}
+              onpointerenter={() => (highlighted = index)}
+              title={blocked
+                ? NOT_EMBEDDABLE
+                : listUris.has(uri)
+                  ? `Déjà dans « ${listName} » : le lancer`
+                  : `Ajouter à « ${listName} » et lancer`}
+            >
+              <span class="thumb">
+                <Icon name="music" size={14} />
+                {#if !brokenThumbs[uri]}
+                  <img
+                    src={thumbnailUrl(result.videoId)}
+                    alt=""
+                    loading="lazy"
+                    onerror={() => thumbBroken(uri)}
+                  />
+                {/if}
+              </span>
+              <span class="text">
+                <span class="track-title">{result.title}</span>
+                <span class="track-author">{result.author}</span>
+              </span>
+              {#if result.live}
+                <span class="live-tag">Direct</span>
+              {:else}
+                <span class="duration">
+                  {result.durationMs !== null ? formatMedia(result.durationMs) : ''}
+                </span>
               {/if}
-            </span>
-            <span class="text">
-              <span class="track-title">{track.title}</span>
-              <span class="track-author">{subtitleOf(track)}</span>
-            </span>
-            <span class="duration">
-              {track.durationMs !== null ? formatMedia(track.durationMs) : ''}
-            </span>
-          </button>
-          <button
-            class="delete"
-            onclick={() => player.remove(track.id)}
-            title="Retirer de la liste"
-            aria-label="Retirer « {track.title} » de la liste"
-          >
-            <Icon name="close" size={13} />
-          </button>
-        </li>
-      {/each}
-    </ul>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {:else if player.searching}
+      <p class="empty">Recherche de « {player.searchQuery} » sur YouTube…</p>
+    {:else}
+      <p class="empty">Aucune vidéo trouvée pour « {player.searchQuery} ».</p>
+    {/if}
   {:else}
-    <p class="empty">
-      Colle le lien d'une vidéo YouTube, ou d'un titre, album, playlist ou podcast Spotify :
-      il s'ajoute à cette liste.
-    </p>
+    <div class="list-head">
+      <h2 class="label">
+        {listName}{player.listTracks.length > 0 ? ` · ${player.listTracks.length}` : ''}
+      </h2>
+      {#if player.listTracks.length > 0}
+        <button class="play-list" onclick={() => player.playList(player.listId)}>
+          <Icon name="play" size={11} /> Tout lire
+        </button>
+      {/if}
+    </div>
+    {#if player.listTracks.length > 0}
+      <ul class="list" bind:this={listEl}>
+        {#each tracks as track (track.id)}
+          {@const isCurrent = track.id === player.currentId}
+          {@const thumb = brokenThumbs[track.uri] ? null : thumbnailOf(track)}
+          <li
+            class="track"
+            class:current={isCurrent}
+            class:live={isCurrent && player.playing}
+            class:dragged={dragId === track.id}
+            data-id={track.id}
+            style:transform={dragId === track.id ? `translateY(${dragOffset}px)` : null}
+            animate:move={{ duration: dragId === track.id ? 0 : 160 }}
+          >
+            <button
+              class="grip"
+              aria-label="Déplacer « {track.title} » (glisser, ou flèches haut et bas)"
+              title="Glisser pour déplacer"
+              onpointerdown={(event) => grab(track.id, event)}
+              onkeydown={(event) => onGripKey(track.id, event)}
+            >
+              <Icon name="grip" size={14} />
+            </button>
+            <button class="row" onclick={() => choose(track.id)} title="Lire « {track.title} »">
+              <span class="thumb">
+                <Icon name="music" size={14} />
+                {#if thumb}
+                  <img src={thumb} alt="" loading="lazy" onerror={() => thumbBroken(track.uri)} />
+                {/if}
+              </span>
+              <span class="text">
+                <span class="track-title">{track.title}</span>
+                <span class="track-author">{subtitleOf(track)}</span>
+              </span>
+              <span class="duration">
+                {track.durationMs !== null ? formatMedia(track.durationMs) : ''}
+              </span>
+            </button>
+            <button
+              class="delete"
+              onclick={() => player.remove(track.id)}
+              title="Retirer de la liste"
+              aria-label="Retirer « {track.title} » de la liste"
+            >
+              <Icon name="close" size={13} />
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="empty">
+        Cherche un titre sur YouTube, ou colle le lien d'une vidéo YouTube ou d'un titre, album,
+        playlist ou podcast Spotify : il s'ajoute à cette liste.
+      </p>
+    {/if}
   {/if}
 </div>
 
@@ -836,5 +966,34 @@
     margin: 0;
     font-size: 13px;
     color: var(--muted);
+  }
+
+  /* ---------- Résultats de recherche ---------- */
+
+  /* Une nouvelle recherche est en cours : les anciens résultats s'effacent un peu. */
+  .list.stale {
+    opacity: 0.5;
+  }
+
+  .result {
+    padding: 0 6px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid transparent;
+  }
+
+  .result.active {
+    border-color: var(--line);
+  }
+
+  .result.blocked {
+    opacity: 0.45;
+  }
+
+  .live-tag {
+    font: 600 10.5px var(--font-digits);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--danger);
   }
 </style>

@@ -15,6 +15,7 @@ npm run tauri dev    # lance l'app en mode développement
 
 ```bash
 cargo test -p study-core   # tests du cœur (chrono, tâches, minuit, crash)
+cargo test -p study-tracker # tests de la recherche YouTube (avec internet : ajouter -- --ignored)
 npm run check              # vérification TypeScript / Svelte
 ```
 
@@ -28,7 +29,7 @@ npm run tauri build        # → target/release/bundle/
 
 ```
 crates/study-core/   logique pure : segments de temps, tâches, projets, playlist, SQLite (aucune dépendance UI)
-src-tauri/           coquille Tauri : commandes appelées par l'interface, mode mini
+src-tauri/           coquille Tauri : commandes appelées par l'interface, mode mini, recherche YouTube
 src/                 interface Svelte
   lib/               état (tracker.svelte.ts), lecteur (player.svelte.ts, youtube.ts), appels Rust (api.ts), formats
   components/        FullView, MiniView, TaskRow, ProjectRow, ProjectsPanel, ProjectDialog, PlaylistPanel, YouTubeHost, Icon

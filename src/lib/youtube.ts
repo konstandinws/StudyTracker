@@ -4,6 +4,10 @@ import type { Engine, EngineListener } from './music';
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 
+/** Le propriétaire de la vidéo interdit sa lecture hors de YouTube. */
+export const NOT_EMBEDDABLE =
+  "Le propriétaire de cette vidéo n'autorise pas sa lecture en dehors de YouTube.";
+
 /**
  * Identifiant de la vidéo d'un lien YouTube, ou null.
  * Accepte youtube.com/watch?v=…, youtu.be/…, /shorts/…, /live/…, /embed/…,
@@ -51,9 +55,7 @@ export async function fetchVideoInfo(videoId: string): Promise<VideoInfo> {
   } catch {
     throw new Error('Impossible de joindre YouTube : vérifie ta connexion internet.');
   }
-  if (response.status === 401 || response.status === 403) {
-    throw new Error("Le propriétaire de cette vidéo n'autorise pas sa lecture en dehors de YouTube.");
-  }
+  if (response.status === 401 || response.status === 403) throw new Error(NOT_EMBEDDABLE);
   const data = response.ok ? await response.json().catch(() => null) : null;
   if (typeof data?.title !== 'string') throw new Error('Vidéo introuvable, privée ou supprimée.');
   return { title: data.title, author: typeof data.author_name === 'string' ? data.author_name : '' };
@@ -138,7 +140,7 @@ export function playerErrorText(code: number): string {
       return 'Vidéo introuvable, privée ou supprimée.';
     case 101:
     case 150:
-      return "Le propriétaire de cette vidéo n'autorise pas sa lecture en dehors de YouTube.";
+      return NOT_EMBEDDABLE;
     case 153:
       return 'YouTube refuse la lecture dans cette fenêtre (configuration du lecteur).';
     default:

@@ -1,7 +1,16 @@
 // Appels vers le cœur Rust. Chaque commande renvoie le nouvel état complet.
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { DayDetail, DayTotal, Item, Music, Settings, Snapshot, ThemeMode } from './types';
+import type {
+  DayDetail,
+  DayTotal,
+  Item,
+  Music,
+  SearchResult,
+  Settings,
+  Snapshot,
+  ThemeMode,
+} from './types';
 
 export const api = {
   getState: () => invoke<Snapshot>('get_state'),
@@ -52,6 +61,8 @@ export const api = {
     invoke<Music>('reorder_tracks', { playlistId, ids }),
   setTrackDuration: (id: number, durationMs: number) =>
     invoke<Music>('set_track_duration', { id, durationMs }),
+  /** Vidéos YouTube qui correspondent à un titre (la recherche passe par Rust). */
+  searchYouTube: (query: string) => invoke<SearchResult[]>('search_youtube', { query }),
   /** Fenêtre de connexion à Spotify (titres en entier au lieu d'extraits de 30 s). */
   openSpotifyLogin: () => invoke<void>('open_spotify_login'),
   /** La fenêtre de connexion à Spotify vient d'être fermée. */
