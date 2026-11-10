@@ -11,12 +11,6 @@ use tauri::{LogicalSize, Manager, PhysicalPosition, State, WebviewWindow};
 
 use crate::AppState;
 
-/// Taille de la grande fenêtre (identique à tauri.conf.json).
-/// Assez large pour que le total et le choix 3 / 6 / 12 mois tiennent sur une ligne.
-const FULL_SIZE: LogicalSize<f64> = LogicalSize {
-    width: 560.0,
-    height: 680.0,
-};
 const MINI_SIZE: LogicalSize<f64> = LogicalSize {
     width: 250.0,
     height: 90.0,
@@ -27,6 +21,18 @@ const MINI_MUSIC_HEIGHT: f64 = 64.0;
 /// Le mode mini revient à sa dernière place seulement si ce point (depuis son coin
 /// haut-gauche) est sur un écran branché ; sinon il s'ouvre sur place.
 const VISIBLE_POINT: (i32, i32) = (40, 20);
+
+/// Taille de la grande fenêtre : celle de tauri.conf.json, seul endroit où elle est écrite.
+/// (Assez large pour que le total et le choix 3 / 6 / 12 mois tiennent sur une ligne.)
+fn full_size(window: &WebviewWindow) -> Option<LogicalSize<f64>> {
+    window
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|config| config.label == window.label())
+        .map(|config| LogicalSize::new(config.width, config.height))
+}
 
 fn mini_size(music: bool) -> LogicalSize<f64> {
     LogicalSize {
@@ -121,7 +127,9 @@ fn apply(
         }
         window.set_always_on_top(false)?;
         window.set_decorations(true)?;
-        window.set_size(FULL_SIZE)?;
+        if let Some(size) = full_size(window) {
+            window.set_size(size)?;
+        }
         if let Some(position) = saved.take() {
             window.set_position(position)?;
         }

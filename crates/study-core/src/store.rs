@@ -9,8 +9,12 @@ use crate::time::{Millis, local_day_bounds};
 
 /// Tâche à reprendre quand on relance le chrono après une pause.
 const META_PAUSED_TASK: &str = "paused_task";
-/// Dernier signe de vie de l'app (pour réparer après un crash).
+/// Dernier signe de vie de l'app (pour réparer après un crash ou une mise en veille).
 const META_HEARTBEAT: &str = "heartbeat";
+/// Silence au-delà duquel l'app n'a pas tourné (PC en veille, app gelée) : le chrono
+/// est mis en pause au dernier signe de vie. L'app en donne un toutes les 30 s ;
+/// la marge couvre un retard.
+const MAX_SILENCE: Millis = 2 * 60_000;
 
 const SETTING_THEME: &str = "theme";
 /// Dernière place de la fenêtre en mode mini : « x,y » (pixels de l'écran).
@@ -68,8 +72,7 @@ impl Store {
     pub fn pause_main(&mut self, now: Millis) -> Result<()> {
         let tx = self.conn.transaction()?;
         if let Some(segment) = open_segment(&tx)? {
-            close_segment(&tx, segment, now)?;
-            set_meta(&tx, META_PAUSED_TASK, segment.task_id)?;
+            pause_segment(&tx, segment, now)?;
         }
         tx.commit()?;
         Ok(())
@@ -300,9 +303,27 @@ impl Store {
     // Robustesse
     // ------------------------------------------------------------------
 
-    /// Note un signe de vie. À appeler régulièrement pendant que l'app tourne.
-    pub fn heartbeat(&self, now: Millis) -> Result<()> {
-        set_meta(&self.conn, META_HEARTBEAT, Some(now))
+    /// Note un signe de vie. À appeler régulièrement pendant que l'app tourne,
+    /// et avant toute action ou lecture du temps.
+    ///
+    /// Si le chrono tourne et que le dernier signe de vie est trop ancien, le PC
+    /// sort de veille : ce temps ne compte pas. Le chrono est mis en pause au
+    /// dernier signe de vie, sur la même tâche. Renvoie vrai dans ce cas.
+    pub fn heartbeat(&mut self, now: Millis) -> Result<bool> {
+        let tx = self.conn.transaction()?;
+        let mut paused = false;
+        if let Some(segment) = open_segment(&tx)? {
+            // Un segment lancé après le dernier signe de vie compte à partir de son début.
+            let last_seen = get_meta(&tx, META_HEARTBEAT)?
+                .map_or(segment.started_at, |seen| seen.max(segment.started_at));
+            if now - last_seen > MAX_SILENCE {
+                pause_segment(&tx, segment, last_seen)?;
+                paused = true;
+            }
+        }
+        set_meta(&tx, META_HEARTBEAT, Some(now))?;
+        tx.commit()?;
+        Ok(paused)
     }
 
     /// Au lancement : un segment encore ouvert veut dire que l'app s'est
@@ -312,8 +333,7 @@ impl Store {
         let tx = self.conn.transaction()?;
         if let Some(segment) = open_segment(&tx)? {
             let last_seen = get_meta(&tx, META_HEARTBEAT)?.unwrap_or(segment.started_at);
-            close_segment(&tx, segment, last_seen.min(now))?;
-            set_meta(&tx, META_PAUSED_TASK, segment.task_id)?;
+            pause_segment(&tx, segment, last_seen.min(now))?;
         }
         tx.commit()?;
         Ok(())
@@ -512,6 +532,12 @@ fn close_segment(conn: &Connection, segment: OpenSegment, at: Millis) -> Result<
         params![at.max(segment.started_at), segment.id],
     )?;
     Ok(())
+}
+
+/// Arrête le chrono à `at` et retient la tâche, pour la reprendre au prochain départ.
+fn pause_segment(conn: &Connection, segment: OpenSegment, at: Millis) -> Result<()> {
+    close_segment(conn, segment, at)?;
+    set_meta(conn, META_PAUSED_TASK, segment.task_id)
 }
 
 /// Retire la tâche en cours (ou seulement `only`, si précisée) sans arrêter
@@ -747,12 +773,21 @@ mod tests {
         assert_eq!(state.today_ms(), 10 * MIN);
     }
 
+    /// Signes de vie toutes les 30 s, de `from` (exclu) à `to` (inclus), comme l'app.
+    fn beat(s: &mut Store, from: Millis, to: Millis) {
+        let mut at = from;
+        while at < to {
+            at = (at + MIN / 2).min(to);
+            assert!(!s.heartbeat(at).unwrap(), "pas de veille à {at} ms");
+        }
+    }
+
     #[test]
     fn recover_closes_a_forgotten_segment_at_last_heartbeat() {
         let mut s = store();
         let a = s.add_task("A", 0).unwrap();
         s.start_task(a, 0).unwrap();
-        s.heartbeat(10 * MIN).unwrap();
+        beat(&mut s, 0, 10 * MIN);
         // ... crash, l'app est relancée une heure plus tard
         s.recover(70 * MIN).unwrap();
 
@@ -761,6 +796,52 @@ mod tests {
         assert_eq!(state.current_task_id, Some(a), "reprend la même tâche");
         assert_eq!(state.task_ms(a), Some(10 * MIN));
         assert_eq!(state.today_ms(), 10 * MIN);
+    }
+
+    #[test]
+    fn time_asleep_is_not_counted() {
+        let mut s = store();
+        let a = s.add_task("A", 0).unwrap();
+        s.start_task(a, 0).unwrap();
+        beat(&mut s, 0, 20 * MIN);
+        assert!(snap(&s, 20 * MIN).running, "des signes de vie réguliers : le chrono tourne");
+
+        // PC en veille de 20 min à 3 h : au réveil, pause au dernier signe de vie.
+        assert!(s.heartbeat(180 * MIN).unwrap());
+        let state = snap(&s, 180 * MIN);
+        assert!(!state.running);
+        assert_eq!(state.today_ms(), 20 * MIN);
+        assert_eq!(state.task_ms(a), Some(20 * MIN));
+        assert_eq!(state.current_task_id, Some(a), "reprend la même tâche");
+
+        // Plus rien à corriger ensuite, et la reprise compte à nouveau.
+        assert!(!s.heartbeat(180 * MIN + MIN / 2).unwrap());
+        s.start_main(181 * MIN).unwrap();
+        assert_eq!(snap(&s, 191 * MIN).task_ms(a), Some(30 * MIN));
+    }
+
+    #[test]
+    fn a_night_asleep_does_not_count_for_either_day() {
+        let mut s = store();
+        let day2 = (DAY_LEN, 2 * DAY_LEN);
+        // Lancé à 23 h, PC en veille à 23 h 30, réveillé le lendemain à 8 h.
+        s.start_main(DAY_LEN - 60 * MIN).unwrap();
+        beat(&mut s, DAY_LEN - 60 * MIN, DAY_LEN - 30 * MIN);
+        assert!(s.heartbeat(DAY_LEN + 8 * 60 * MIN).unwrap());
+
+        let now = DAY_LEN + 8 * 60 * MIN;
+        assert_eq!(s.snapshot_for_day(now, DAY).unwrap().today_ms(), 30 * MIN);
+        assert_eq!(s.snapshot_for_day(now, day2).unwrap().today_ms(), 0);
+    }
+
+    #[test]
+    fn a_timer_started_after_an_old_heartbeat_keeps_running() {
+        let mut s = store();
+        s.heartbeat(0).unwrap();
+        // Le chrono démarre avant le premier signe de vie de cette session.
+        s.start_main(60 * MIN).unwrap();
+        assert!(!s.heartbeat(60 * MIN + MIN / 2).unwrap());
+        assert!(snap(&s, 61 * MIN).running);
     }
 
     #[test]

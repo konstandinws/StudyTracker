@@ -7,6 +7,8 @@ import { loadPeriod, periodBounds, savePeriod, type HistoryPeriod } from './peri
 import type { DayTotal, Item, ProjectView, Snapshot, TaskView, ThemeMode } from './types';
 
 const TICK_MS = 250;
+/** Entre deux tics, l'horloge a sauté plus que ça : le PC sort sans doute de veille. */
+const WAKE_JUMP_MS = 5000;
 
 function message(error: unknown): string {
   return typeof error === 'string' ? error : error instanceof Error ? error.message : String(error);
@@ -115,9 +117,15 @@ class Tracker {
   }
 
   private tick() {
+    const previous = this.now;
     this.now = Date.now();
     // Minuit passé : on redemande l'état pour repartir de zéro sur le nouveau jour.
-    if (this.snap && this.now >= this.snap.dayEnd && !this.refreshing) {
+    const newDay = this.snap !== null && this.now >= this.snap.dayEnd;
+    // Sortie de veille : Rust met le chrono en pause au dernier signe de vie dès qu'on
+    // le lui demande. On redemande l'état pour ne pas afficher le temps de veille.
+    // (Une fenêtre cachée ralentit aussi les tics : ça coûte juste un appel de plus.)
+    const woke = this.now - previous > WAKE_JUMP_MS;
+    if ((newDay || woke) && !this.refreshing) {
       this.refreshing = true;
       Promise.all([this.apply(api.getState()), this.loadHistory()]).finally(
         () => (this.refreshing = false),

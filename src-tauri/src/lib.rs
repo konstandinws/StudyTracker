@@ -6,7 +6,7 @@
 mod window;
 mod youtube;
 
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use study_core::time::now_ms;
@@ -33,13 +33,28 @@ struct AppState {
 
 type CmdResult<T> = Result<T, String>;
 
+/// Prend la base pour lire ou changer le temps. Note d'abord un signe de vie : si le PC
+/// sort de veille, le chrono est mis en pause au dernier signe de vie (la veille ne compte
+/// pas) et toutes les fenêtres en sont prévenues. Sans ça, une pause juste après le réveil
+/// compterait toute la veille.
+fn lock_awake<'a>(app: &AppHandle, state: &'a AppState) -> CmdResult<MutexGuard<'a, Store>> {
+    let mut store = state.store.lock().map_err(|e| e.to_string())?;
+    let now = now_ms();
+    if store.heartbeat(now).map_err(|e| e.to_string())?
+        && let Ok(snapshot) = store.snapshot(now)
+    {
+        let _ = app.emit(STATE_CHANGED, &snapshot);
+    }
+    Ok(store)
+}
+
 /// Applique une modification, puis renvoie et diffuse le nouvel état.
 fn mutate(
     app: &AppHandle,
     state: &State<'_, AppState>,
     change: impl FnOnce(&mut Store, Millis) -> study_core::Result<()>,
 ) -> CmdResult<Snapshot> {
-    let mut store = state.store.lock().map_err(|e| e.to_string())?;
+    let mut store = lock_awake(app, state)?;
     let now = now_ms();
     change(&mut store, now).map_err(|e| e.to_string())?;
     let snapshot = store.snapshot(now).map_err(|e| e.to_string())?;
@@ -48,8 +63,8 @@ fn mutate(
 }
 
 #[tauri::command]
-fn get_state(state: State<'_, AppState>) -> CmdResult<Snapshot> {
-    let store = state.store.lock().map_err(|e| e.to_string())?;
+fn get_state(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Snapshot> {
+    let store = lock_awake(&app, &state)?;
     store.snapshot(now_ms()).map_err(|e| e.to_string())
 }
 
@@ -267,8 +282,14 @@ fn open_spotify_login(app: AppHandle) -> CmdResult<()> {
 
 /// Totaux des jours entre `from` et `to` inclus ("2026-08-07"), pour la heatmap.
 #[tauri::command]
-fn get_history(state: State<'_, AppState>, from: String, to: String) -> CmdResult<Vec<DayTotal>> {
-    let mut store = state.store.lock().map_err(|e| e.to_string())?;
+fn get_history(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    from: String,
+    to: String,
+) -> CmdResult<Vec<DayTotal>> {
+    // La veille est retirée avant de figer les jours : sinon elle resterait dans l'historique.
+    let mut store = lock_awake(&app, &state)?;
     let now = now_ms();
     store.commit_pending_days(now).map_err(|e| e.to_string())?;
     store.history(now, &from, &to).map_err(|e| e.to_string())
@@ -283,8 +304,8 @@ fn get_history_years(state: State<'_, AppState>) -> CmdResult<Vec<i32>> {
 
 /// Résumé d'un jour ("2026-11-06") : total et temps par tâche.
 #[tauri::command]
-fn get_day_detail(state: State<'_, AppState>, day: String) -> CmdResult<DayDetail> {
-    let store = state.store.lock().map_err(|e| e.to_string())?;
+fn get_day_detail(app: AppHandle, state: State<'_, AppState>, day: String) -> CmdResult<DayDetail> {
+    let store = lock_awake(&app, &state)?;
     store.day_detail(&day, now_ms()).map_err(|e| e.to_string())
 }
 
@@ -319,17 +340,14 @@ fn apply_window_theme(app: &AppHandle, theme: ThemeMode) {
 }
 
 /// Toutes les 30 s :
-/// - note un signe de vie (en cas de crash, le temps compté s'arrête là) ;
+/// - note un signe de vie (en cas de crash ou de mise en veille, le temps compté s'arrête là) ;
 /// - fige les jours terminés : c'est le « commit » de minuit.
 fn spawn_heartbeat(app: AppHandle) {
     std::thread::spawn(move || {
+        let state = app.state::<AppState>();
         loop {
-            let committed = match app.state::<AppState>().store.lock() {
-                Ok(mut store) => {
-                    let now = now_ms();
-                    let _ = store.heartbeat(now);
-                    store.commit_pending_days(now).unwrap_or(0)
-                }
+            let committed = match lock_awake(&app, &state) {
+                Ok(mut store) => store.commit_pending_days(now_ms()).unwrap_or(0),
                 Err(_) => 0,
             };
             if committed > 0 {
@@ -407,10 +425,10 @@ pub fn run() {
             }
             // Fermer l'app met le chrono en pause : le temps app fermée ne compte pas.
             RunEvent::Exit => {
-                if let Some(state) = app.try_state::<AppState>() {
-                    if let Ok(mut store) = state.store.lock() {
-                        let _ = store.pause_main(now_ms());
-                    }
+                if let Some(state) = app.try_state::<AppState>()
+                    && let Ok(mut store) = lock_awake(app, &state)
+                {
+                    let _ = store.pause_main(now_ms());
                 }
             }
             _ => {}

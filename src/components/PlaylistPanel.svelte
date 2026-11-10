@@ -7,6 +7,7 @@
   // liste et le lance (au clavier : ↑ ↓ pour choisir, Entrée pour lancer, Échap pour fermer).
   import { onDestroy, tick } from 'svelte';
   import { move } from '../lib/animate';
+  import { ListDrag, shifted } from '../lib/drag.svelte';
   import { formatMedia } from '../lib/format';
   import { looksLikeLink, subtitleOf, thumbnailOf } from '../lib/music';
   import { player, type ListId } from '../lib/player.svelte';
@@ -127,151 +128,45 @@
     brokenThumbs[uri] = true;
   }
 
-  // ---------- Glisser-déposer des sons ----------
+  // ---------- Glisser-déposer des sons (mécanique commune : lib/drag.svelte.ts) ----------
   // Comme pour les tâches : le son saisi par sa poignée suit la souris ; dès qu'il passe
   // la moitié d'un voisin, l'ordre change et les autres glissent à leur place.
   // Au lâcher, le nouvel ordre est enregistré.
 
-  const EDGE_PX = 32; // près du haut ou du bas de la liste : défilement automatique
-  const SCROLL_PX_PER_MS = 0.5; // vitesse maximale du défilement automatique (500 px/s)
-
-  let listEl = $state<HTMLElement>();
-  let dragId = $state<number | null>(null); // son glissé
-  let dragOrder = $state<number[]>([]); // ordre provisoire de la liste (lui compris)
-  let dragOffset = $state(0); // décalage vertical du son glissé
+  let dragOrder = $state<number[]>([]); // ordre provisoire de la liste (son glissé compris)
   let dragList: ListId = null; // liste où il a été saisi
   let startOrder: number[] = [];
-  let grabDelta = 0; // où le son a été saisi, depuis son bord haut
-  let pointer: PointerEvent | null = null; // dernière position du pointeur pendant le glisser
-  let scrollFrame = 0;
-  let lastFrame = 0;
-  let scrollCarry = 0; // fraction de pixel pas encore défilée
+
+  const drag: ListDrag<number> = new ListDrag<number>({
+    start() {
+      dragList = player.listId;
+      startOrder = player.listTracks.map((track) => track.id);
+      dragOrder = [...startOrder];
+    },
+    move(id, middle) {
+      const others = dragOrder.filter((other) => other !== id);
+      const index = drag.indexAt(others, middle);
+      if (index === dragOrder.indexOf(id)) return false;
+      others.splice(index, 0, id);
+      dragOrder = others;
+      return true;
+    },
+    drop() {
+      const order = dragOrder;
+      dragOrder = [];
+      if (order.join(',') !== startOrder.join(',')) player.reorder(dragList, order);
+    },
+  });
 
   /** Sons affichés : pendant un glisser, dans l'ordre provisoire. */
   const tracks = $derived.by(() => {
-    if (dragId === null) return player.listTracks;
+    if (drag.key === null) return player.listTracks;
     const byId = new Map(player.listTracks.map((track) => [track.id, track]));
     return dragOrder.map((id) => byId.get(id)).filter((track) => track !== undefined);
   });
 
-  function elOf(id: number) {
-    return listEl?.querySelector<HTMLElement>(`[data-id="${id}"]`) ?? null;
-  }
-
-  // offsetTop (mesuré depuis la liste, en position: relative) ignore les animations en cours.
-  const middleOf = (el: HTMLElement) => el.offsetTop + el.offsetHeight / 2;
-
-  /** Position du pointeur dans le contenu de la liste (défilement compris). */
-  function pointerY(event: PointerEvent): number {
-    if (!listEl) return 0;
-    return event.clientY - listEl.getBoundingClientRect().top + listEl.scrollTop;
-  }
-
-  /** Décalage qui garde le son sous le pointeur, sans sortir du contenu de la liste
-   *  (sinon il agrandit la zone à faire défiler et la liste défile sans fin). */
-  function offsetFor(el: HTMLElement, top: number): number {
-    const last = listEl?.lastElementChild as HTMLElement | null;
-    const bottom = last ? last.offsetTop + last.offsetHeight : 0;
-    return Math.max(0, Math.min(top, bottom - el.offsetHeight)) - el.offsetTop;
-  }
-
-  /** À chaque image pendant un glisser : fait défiler la liste si le pointeur approche
-   *  de son haut ou de son bas, plus vite à l'approche du bord. */
-  function scrollLoop(time: number) {
-    scrollFrame = requestAnimationFrame(scrollLoop);
-    const elapsed = lastFrame ? Math.min(time - lastFrame, 50) : 0;
-    lastFrame = time;
-    if (!listEl || !pointer) return;
-
-    const box = listEl.getBoundingClientRect();
-    const y = pointer.clientY;
-    const depth =
-      y < box.top + EDGE_PX
-        ? y - (box.top + EDGE_PX)
-        : y > box.bottom - EDGE_PX
-          ? y - (box.bottom - EDGE_PX)
-          : 0;
-    if (depth === 0) {
-      scrollCarry = 0;
-      return;
-    }
-    scrollCarry += Math.max(-1, Math.min(1, depth / EDGE_PX)) * SCROLL_PX_PER_MS * elapsed;
-    const step = Math.trunc(scrollCarry);
-    if (step === 0) return;
-    scrollCarry -= step;
-    const before = listEl.scrollTop;
-    listEl.scrollTop += step;
-    // Le contenu a bougé sous le pointeur : on replace le son glissé.
-    if (listEl.scrollTop !== before) onDragMove(pointer);
-  }
-
-  function grab(id: number, event: PointerEvent) {
-    if (event.button !== 0 || !listEl) return;
-    const el = elOf(id);
-    if (!el) return;
-    event.preventDefault();
-    dragList = player.listId;
-    startOrder = player.listTracks.map((track) => track.id);
-    dragOrder = [...startOrder];
-    dragId = id;
-    dragOffset = 0;
-    grabDelta = pointerY(event) - el.offsetTop;
-    pointer = null;
-    lastFrame = 0;
-    scrollCarry = 0;
-    scrollFrame = requestAnimationFrame(scrollLoop);
-    document.body.classList.add('dragging');
-    window.addEventListener('pointermove', onDragMove);
-    window.addEventListener('pointerup', onDragEnd);
-    window.addEventListener('pointercancel', onDragEnd);
-  }
-
-  async function onDragMove(event: PointerEvent) {
-    if (dragId === null) return;
-    const el = elOf(dragId);
-    if (!el) return;
-    pointer = event;
-
-    const top = pointerY(event) - grabDelta;
-    const middle = top + el.offsetHeight / 2;
-    // Nouvelle place : nombre de voisins dont le milieu est au-dessus.
-    const others = dragOrder.filter((id) => id !== dragId);
-    const index = others.filter((id) => {
-      const other = elOf(id);
-      return other !== null && middleOf(other) < middle;
-    }).length;
-    if (index !== dragOrder.indexOf(dragId)) {
-      others.splice(index, 0, dragId);
-      dragOrder = others;
-      await tick();
-    }
-
-    if (dragId === null) return; // lâché pendant l'attente
-    const current = elOf(dragId);
-    if (current) dragOffset = offsetFor(current, top);
-  }
-
-  function stopDragging() {
-    window.removeEventListener('pointermove', onDragMove);
-    window.removeEventListener('pointerup', onDragEnd);
-    window.removeEventListener('pointercancel', onDragEnd);
-    cancelAnimationFrame(scrollFrame);
-    pointer = null;
-    document.body.classList.remove('dragging');
-  }
-
-  function onDragEnd() {
-    stopDragging();
-    const id = dragId;
-    const order = dragOrder;
-    dragId = null;
-    dragOrder = [];
-    dragOffset = 0;
-    if (id !== null && order.join(',') !== startOrder.join(',')) player.reorder(dragList, order);
-  }
-
   onDestroy(() => {
-    stopDragging();
+    drag.cancel();
     player.closeSearch();
   });
 
@@ -280,13 +175,11 @@
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     event.preventDefault();
     const ids = player.listTracks.map((track) => track.id);
-    const from = ids.indexOf(id);
-    const to = from + (event.key === 'ArrowUp' ? -1 : 1);
-    if (from < 0 || to < 0 || to >= ids.length) return;
-    [ids[from], ids[to]] = [ids[to], ids[from]];
-    player.reorder(player.listId, ids);
+    const next = shifted(ids, id, event.key === 'ArrowUp' ? -1 : 1);
+    if (!next) return;
+    player.reorder(player.listId, next);
     await tick();
-    elOf(id)?.querySelector<HTMLElement>('.grip')?.focus(); // le focus suit le son
+    drag.el(id)?.querySelector<HTMLElement>('.grip')?.focus(); // le focus suit le son
   }
 </script>
 
@@ -488,7 +381,7 @@
       {/if}
     </div>
     {#if player.listTracks.length > 0}
-      <ul class="list" bind:this={listEl}>
+      <ul class="list" bind:this={drag.list}>
         {#each tracks as track (track.id)}
           {@const isCurrent = track.id === player.currentId}
           {@const thumb = brokenThumbs[track.uri] ? null : thumbnailOf(track)}
@@ -496,16 +389,16 @@
             class="track"
             class:current={isCurrent}
             class:live={isCurrent && player.playing}
-            class:dragged={dragId === track.id}
-            data-id={track.id}
-            style:transform={dragId === track.id ? `translateY(${dragOffset}px)` : null}
-            animate:move={{ duration: dragId === track.id ? 0 : 160 }}
+            class:dragged={drag.key === track.id}
+            data-key={track.id}
+            style:transform={drag.key === track.id ? `translateY(${drag.offset}px)` : null}
+            animate:move={{ duration: drag.key === track.id ? 0 : 160 }}
           >
             <button
               class="grip"
               aria-label="Déplacer « {track.title} » (glisser, ou flèches haut et bas)"
               title="Glisser pour déplacer"
-              onpointerdown={(event) => grab(track.id, event)}
+              onpointerdown={(event) => drag.grab(track.id, event)}
               onkeydown={(event) => onGripKey(track.id, event)}
             >
               <Icon name="grip" size={14} />
