@@ -74,3 +74,31 @@ export function dateFromKey(key: string): Date {
   const [year, month, day] = key.split('-').map(Number);
   return new Date(year, month - 1, day, 12);
 }
+
+/** ("2026-11-28", 3) → "2026-12-01" */
+export function addDays(key: string, days: number): string {
+  const date = dateFromKey(key);
+  date.setDate(date.getDate() + days);
+  return dayKey(date);
+}
+
+/** Lundi de la semaine du jour : "2026-12-05" → "2026-11-30". */
+export function mondayOf(key: string): string {
+  return addDays(key, -((dateFromKey(key).getDay() + 6) % 7));
+}
+
+const weekFormat = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
+const weekYearFormat = new Intl.DateTimeFormat('fr-FR', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
+
+/** Du lundi au dimanche → "16–22 nov.", "30 nov. – 6 déc.", "29 déc. 2025 – 4 janv. 2026".
+ *  L'année n'apparaît que si elle n'est pas `currentYear`. */
+export function formatWeek(from: string, to: string, currentYear: number): string {
+  const start = dateFromKey(from);
+  const end = dateFromKey(to);
+  const sameYear = start.getFullYear() === currentYear && end.getFullYear() === currentYear;
+  return (sameYear ? weekFormat : weekYearFormat).formatRange(start, end);
+}

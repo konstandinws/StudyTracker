@@ -1,5 +1,6 @@
 <script lang="ts">
   // Résumé flottant d'un jour : total, puis chaque tâche avec son temps.
+  // Sans `onclose`, c'est une simple info-bulle de survol : pas de bouton, ne capte pas la souris.
   import { formatHm, formatLongDay } from '../lib/format';
   import type { DayDetail } from '../lib/types';
   import Icon from './Icon.svelte';
@@ -20,7 +21,7 @@
     y: number;
     below: boolean;
     containerWidth: number;
-    onclose: () => void;
+    onclose?: () => void;
   } = $props();
 
   const WIDTH = 260;
@@ -30,17 +31,20 @@
 <div
   class="popover"
   class:above={!below}
+  class:hover={!onclose}
   style:left="{left}px"
   style:top="{y}px"
   style:width="{WIDTH}px"
-  role="dialog"
+  role={onclose ? 'dialog' : 'tooltip'}
   aria-label="Résumé du {formatLongDay(detail.day)}"
 >
   <header>
     <span class="date">{formatLongDay(detail.day)}</span>
-    <button class="close" onclick={onclose} aria-label="Fermer">
-      <Icon name="close" size={13} />
-    </button>
+    {#if onclose}
+      <button class="close" onclick={onclose} aria-label="Fermer">
+        <Icon name="close" size={13} />
+      </button>
+    {/if}
   </header>
 
   <div class="total">{formatHm(detail.totalMs)}</div>
@@ -78,6 +82,10 @@
 
   .popover.above {
     transform: translateY(-100%);
+  }
+
+  .popover.hover {
+    pointer-events: none;
   }
 
   header {

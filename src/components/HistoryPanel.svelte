@@ -7,6 +7,7 @@
   import type { DayDetail } from '../lib/types';
   import DayPopover from './DayPopover.svelte';
   import Heatmap from './Heatmap.svelte';
+  import WeekChart from './WeekChart.svelte';
 
   /** L'historique (aujourd'hui compris) se rafraîchit toutes les heures. */
   const REFRESH_EVERY_MS = 60 * 60 * 1000;
@@ -119,6 +120,10 @@
   </div>
 
   <p class="hint">Clique sur un jour pour voir le détail de ses tâches.</p>
+
+  <div class="card">
+    <WeekChart />
+  </div>
 
   {#if selected}
     <div class="popover-host">

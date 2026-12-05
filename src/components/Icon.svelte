@@ -21,6 +21,8 @@
     | 'volume-low'
     | 'volume-off'
     | 'chevron-down'
+    | 'chevron-left'
+    | 'chevron-right'
     | 'plus'
     | 'pencil'
     | 'trash';
@@ -105,6 +107,10 @@
     {/if}
   {:else if name === 'chevron-down'}
     <path d="M6 9.5l6 6 6-6" />
+  {:else if name === 'chevron-left'}
+    <path d="M14.5 6l-6 6 6 6" />
+  {:else if name === 'chevron-right'}
+    <path d="M9.5 6l6 6-6 6" />
   {:else if name === 'plus'}
     <path d="M12 5v14M5 12h14" />
   {:else if name === 'pencil'}
