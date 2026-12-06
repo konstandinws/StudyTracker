@@ -58,6 +58,18 @@ pub struct DayDetail {
     pub tasks: Vec<DayTask>,
 }
 
+/// Résumé de plusieurs jours (un mois de l'historique…) : total, et temps de chaque
+/// tâche sur toute la plage, sous son nom le plus récent, de la plus longue à la plus courte.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RangeDetail {
+    /// Premier et dernier jour inclus ("2026-11-01", "2026-11-30").
+    pub from: String,
+    pub to: String,
+    pub total_ms: Millis,
+    pub tasks: Vec<DayTask>,
+}
+
 /// Un son : une vidéo YouTube, ou un contenu Spotify (titre, album, playlist, podcast…).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

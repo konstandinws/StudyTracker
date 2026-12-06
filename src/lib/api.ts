@@ -6,6 +6,7 @@ import type {
   DayTotal,
   Item,
   Music,
+  RangeDetail,
   SearchResult,
   Settings,
   Snapshot,
@@ -78,6 +79,9 @@ export const api = {
   getHistory: (from: string, to: string) => invoke<DayTotal[]>('get_history', { from, to }),
   getHistoryYears: () => invoke<number[]>('get_history_years'),
   getDayDetail: (day: string) => invoke<DayDetail>('get_day_detail', { day }),
+  /** Total et temps par tâche des jours entre `from` et `to` inclus (un mois…). */
+  getRangeDetail: (from: string, to: string) =>
+    invoke<RangeDetail>('get_range_detail', { from, to }),
 
   getSettings: () => invoke<Settings>('get_settings'),
   setTheme: (theme: ThemeMode) => invoke<Settings>('set_theme', { theme }),

@@ -59,6 +59,18 @@ export function formatDate(ms: number): string {
   return dateFormat.format(ms);
 }
 
+/** ("2026-09-07", "2026-09-30") → "7–30 septembre 2026" */
+export function formatDateRange(from: string, to: string): string {
+  return dateFormat.formatRange(dateFromKey(from), dateFromKey(to));
+}
+
+const monthFormat = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' });
+
+/** "2026-11-06" → "novembre 2026" */
+export function formatMonth(key: string): string {
+  return monthFormat.format(dateFromKey(key));
+}
+
 /** "2026-11-06" → "ven. 6 nov." */
 export function formatShortDay(key: string): string {
   return dayFormat.format(dateFromKey(key));

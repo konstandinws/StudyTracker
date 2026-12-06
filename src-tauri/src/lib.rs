@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use study_core::time::now_ms;
 use study_core::{
-    DayDetail, DayTotal, Item, Millis, Music, Settings, Snapshot, Store, ThemeMode,
+    DayDetail, DayTotal, Item, Millis, Music, RangeDetail, Settings, Snapshot, Store, ThemeMode,
 };
 use tauri::{
     AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
@@ -309,6 +309,20 @@ fn get_day_detail(app: AppHandle, state: State<'_, AppState>, day: String) -> Cm
     store.day_detail(&day, now_ms()).map_err(|e| e.to_string())
 }
 
+/// Résumé des jours entre `from` et `to` inclus (un mois de l'historique) : total et temps par tâche.
+#[tauri::command]
+fn get_range_detail(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    from: String,
+    to: String,
+) -> CmdResult<RangeDetail> {
+    let mut store = lock_awake(&app, &state)?;
+    let now = now_ms();
+    store.commit_pending_days(now).map_err(|e| e.to_string())?;
+    store.range_detail(&from, &to, now).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn get_settings(state: State<'_, AppState>) -> CmdResult<Settings> {
     let store = state.store.lock().map_err(|e| e.to_string())?;
@@ -404,6 +418,7 @@ pub fn run() {
             get_history,
             get_history_years,
             get_day_detail,
+            get_range_detail,
             get_settings,
             set_theme,
             window::set_mini_mode,

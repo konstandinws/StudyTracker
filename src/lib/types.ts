@@ -47,6 +47,16 @@ export interface DayDetail {
   tasks: DayTask[];
 }
 
+/** Résumé de plusieurs jours (un mois de l'historique) : temps de chaque tâche
+ *  sur toute la plage, sous son nom le plus récent. */
+export interface RangeDetail {
+  /** Premier et dernier jour inclus ("2026-11-01", "2026-11-30"). */
+  from: string;
+  to: string;
+  totalMs: number;
+  tasks: DayTask[];
+}
+
 /** Un son : une vidéo YouTube, ou un contenu Spotify (titre, album, playlist, podcast…). */
 export interface TrackView {
   id: number;

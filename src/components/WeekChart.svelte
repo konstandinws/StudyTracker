@@ -4,7 +4,16 @@
   // Aujourd'hui suit le chrono en direct.
   import { untrack } from 'svelte';
   import { api } from '../lib/api';
-  import { addDays, dateFromKey, dayKey, formatHm, formatShortDay, formatWeek, mondayOf } from '../lib/format';
+  import {
+    addDays,
+    dateFromKey,
+    dayKey,
+    formatHm,
+    formatLongDay,
+    formatShortDay,
+    formatWeek,
+    mondayOf,
+  } from '../lib/format';
   import { tracker } from '../lib/tracker.svelte';
   import type { DayDetail } from '../lib/types';
   import DayPopover from './DayPopover.svelte';
@@ -205,7 +214,9 @@
 
   {#if hovered && hoveredDetail}
     <DayPopover
-      detail={hoveredDetail}
+      title={formatLongDay(hoveredDetail.day)}
+      totalMs={hoveredDetail.totalMs}
+      tasks={hoveredDetail.tasks}
       x={hovered.x}
       y={hovered.y}
       below={false}

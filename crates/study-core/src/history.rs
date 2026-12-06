@@ -4,13 +4,13 @@
 //! total et le temps de chaque tâche, avec le nom de la tâche à ce moment-là.
 //! Le jour en cours n'est jamais figé : il est recalculé en direct.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::{Error, Result};
-use crate::model::{DayDetail, DayTask, DayTotal};
+use crate::model::{DayDetail, DayTask, DayTotal, RangeDetail};
 use crate::store::Store;
 use crate::time::{Millis, date_bounds_in, date_in, day_key, parse_day_key};
 
@@ -45,6 +45,13 @@ impl Store {
     /// Résumé d'un jour ("2026-11-06").
     pub fn day_detail(&self, day: &str, now: Millis) -> Result<DayDetail> {
         self.day_detail_in(day, now, &Local)
+    }
+
+    /// Résumé des jours entre `from` et `to` inclus (un mois…) : total, et temps
+    /// de chaque tâche sur toute la plage. Aujourd'hui est calculé en direct.
+    /// Appeler [`Store::commit_pending_days`] avant.
+    pub fn range_detail(&self, from: &str, to: &str, now: Millis) -> Result<RangeDetail> {
+        self.range_detail_in(from, to, now, &Local)
     }
 
     pub fn commit_pending_days_in<Tz: TimeZone>(&mut self, now: Millis, tz: &Tz) -> Result<usize> {
@@ -185,6 +192,75 @@ impl Store {
 
         Ok(DayDetail {
             day: key,
+            total_ms,
+            tasks,
+        })
+    }
+
+    pub fn range_detail_in<Tz: TimeZone>(
+        &self,
+        from: &str,
+        to: &str,
+        now: Millis,
+        tz: &Tz,
+    ) -> Result<RangeDetail> {
+        let from = parse_day(from)?;
+        let to = parse_day(to)?;
+        let today = date_in(now, tz);
+        let keys = (day_key(from), day_key(to), day_key(today));
+
+        // Jours figés de la plage (aujourd'hui n'est jamais figé)
+        let mut total_ms: Millis = self.conn.query_row(
+            "SELECT COALESCE(SUM(total_ms), 0) FROM day_commits
+             WHERE day >= ?1 AND day <= ?2 AND day < ?3",
+            params![keys.0, keys.1, keys.2],
+            |row| row.get(0),
+        )?;
+
+        // Tâche → (nom le plus récent, temps). Les jours sont lus dans l'ordre :
+        // une tâche renommée en cours de mois garde son dernier nom.
+        let mut by_task: HashMap<i64, (String, Millis)> = HashMap::new();
+        let mut add = |id: i64, title: String, ms: Millis| {
+            let entry = by_task.entry(id).or_insert_with(|| (String::new(), 0));
+            entry.0 = title;
+            entry.1 += ms;
+        };
+
+        let mut stmt = self.conn.prepare(
+            "SELECT task_id, title, ms FROM day_task_totals
+             WHERE day >= ?1 AND day <= ?2 AND day < ?3
+             ORDER BY day",
+        )?;
+        let rows = stmt.query_map(params![keys.0, keys.1, keys.2], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Millis>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, title, ms) = row?;
+            add(id, title, ms);
+        }
+
+        // Aujourd'hui, en direct, s'il fait partie de la plage
+        if from <= today && today <= to {
+            let live = compute_day(&self.conn, date_bounds_in(today, tz), now)?;
+            total_ms += live.total_ms;
+            for (id, title, ms) in live.tasks {
+                add(id, title, ms);
+            }
+        }
+
+        let mut tasks: Vec<DayTask> = by_task
+            .into_values()
+            .map(|(title, ms)| DayTask { title, ms })
+            .collect();
+        tasks.sort_by(|a, b| b.ms.cmp(&a.ms).then_with(|| a.title.cmp(&b.title)));
+
+        Ok(RangeDetail {
+            from: keys.0,
+            to: keys.1,
             total_ms,
             tasks,
         })
@@ -403,6 +479,39 @@ mod tests {
             detail.tasks,
             vec![task("Longue", 100 * MIN), task("Courte", 20 * MIN)]
         );
+    }
+
+    #[test]
+    fn a_range_adds_up_each_task_over_its_days() {
+        let mut s = store();
+        let a = s.add_task("Analyse", at(1, 9, 0)).unwrap();
+        let b = s.add_task("Anki", at(1, 9, 0)).unwrap();
+        s.start_main(at(1, 9, 30)).unwrap(); // 30 min sans tâche
+        s.start_task(a, at(1, 10, 0)).unwrap();
+        s.pause_main(at(1, 11, 0)).unwrap();
+        s.commit_pending_days_in(at(2, 8, 0), &Utc).unwrap();
+        // Renommée le 2 : la plage garde le nom le plus récent
+        s.rename_task(a, "Analyse 2").unwrap();
+        s.start_task(a, at(2, 9, 0)).unwrap();
+        s.start_task(b, at(2, 9, 30)).unwrap();
+        s.pause_main(at(2, 9, 40)).unwrap();
+        s.start_task(b, at(3, 9, 0)).unwrap(); // aujourd'hui, tourne encore
+
+        let now = at(3, 10, 0);
+        s.commit_pending_days_in(now, &Utc).unwrap();
+        let range = s.range_detail_in("2026-11-01", "2026-11-30", now, &Utc).unwrap();
+        assert_eq!(range.from, "2026-11-01");
+        assert_eq!(range.to, "2026-11-30");
+        assert_eq!(range.total_ms, 90 * MIN + 40 * MIN + HOUR);
+        assert_eq!(
+            range.tasks,
+            vec![task("Analyse 2", 90 * MIN), task("Anki", 70 * MIN)]
+        );
+
+        // Sans aujourd'hui ni le 1er
+        let past = s.range_detail_in("2026-11-02", "2026-11-02", now, &Utc).unwrap();
+        assert_eq!(past.total_ms, 40 * MIN);
+        assert_eq!(past.tasks, vec![task("Analyse 2", 30 * MIN), task("Anki", 10 * MIN)]);
     }
 
     #[test]

@@ -1,13 +1,17 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { api } from '../lib/api';
-  import { dayKey, formatHm } from '../lib/format';
+  import { dayKey, formatHm, formatLongDay } from '../lib/format';
   import { MONTH_CHOICES, periodBounds, periodLabel, samePeriod, type HistoryPeriod } from '../lib/period';
   import { tracker } from '../lib/tracker.svelte';
-  import type { DayDetail } from '../lib/types';
-  import DayPopover from './DayPopover.svelte';
+  import type { DayDetail, DayTask } from '../lib/types';
+  import DayPopover, { POPOVER_WIDTH } from './DayPopover.svelte';
   import Heatmap from './Heatmap.svelte';
+  import MonthSummary, { type MonthHover } from './MonthSummary.svelte';
   import WeekChart from './WeekChart.svelte';
+
+  /** Au survol d'un mois, au plus autant de tâches dans son résumé. */
+  const MONTH_TASK_LIMIT = 8;
 
   /** L'historique (aujourd'hui compris) se rafraîchit toutes les heures. */
   const REFRESH_EVERY_MS = 60 * 60 * 1000;
@@ -43,8 +47,37 @@
   const totalMs = $derived([...values.values()].reduce((sum, ms) => sum + ms, 0));
   const studiedDays = $derived([...values.values()].filter((ms) => ms >= 60_000).length);
 
+  /** Sur 3 mois, la heatmap laisse de la place à droite : on y met le récap par mois. */
+  const showMonths = $derived(period.kind === 'months' && period.months === 3);
+
+  /** Résumé du mois survolé, placé dans `container`. */
+  let monthTip = $state<{
+    title: string;
+    totalMs: number;
+    tasks: DayTask[];
+    x: number;
+    y: number;
+  } | null>(null);
+
+  function hoverMonth(month: MonthHover | null) {
+    if (!month || !container) {
+      monthTip = null;
+      return;
+    }
+    const box = container.getBoundingClientRect();
+    const rect = month.row.getBoundingClientRect();
+    const room = rect.left - box.left;
+    const summary = { title: month.title, totalMs: month.totalMs, tasks: month.tasks };
+    // À gauche de la ligne, par-dessus la heatmap ; sous la ligne s'il n'y a pas la place.
+    monthTip =
+      room >= POPOVER_WIDTH + 12
+        ? { ...summary, x: room - 12 - POPOVER_WIDTH / 2, y: rect.top - box.top - 4 }
+        : { ...summary, x: room + rect.width / 2, y: rect.bottom - box.top + 6 };
+  }
+
   function choose(next: HistoryPeriod) {
     selected = null;
+    monthTip = null;
     if (!samePeriod(next, period)) tracker.setHistoryPeriod(next);
   }
 
@@ -104,8 +137,15 @@
     </div>
   </div>
 
-  <div class="card">
-    <Heatmap {values} {today} from={bounds.from} to={bounds.to} onselect={openDay} onscroll={close} />
+  <div class="card" class:split={showMonths}>
+    <div class="heat">
+      <Heatmap {values} {today} from={bounds.from} to={bounds.to} onselect={openDay} onscroll={close} />
+    </div>
+    {#if showMonths}
+      <div class="by-month">
+        <MonthSummary {values} {today} from={bounds.from} to={bounds.to} onhover={hoverMonth} />
+      </div>
+    {/if}
   </div>
 
   <div class="years" role="group" aria-label="Années">
@@ -128,7 +168,9 @@
   {#if selected}
     <div class="popover-host">
       <DayPopover
-        detail={selected.detail}
+        title={formatLongDay(selected.detail.day)}
+        totalMs={selected.detail.totalMs}
+        tasks={selected.detail.tasks}
         x={selected.x}
         y={selected.y}
         below={selected.below}
@@ -136,6 +178,20 @@
         onclose={close}
       />
     </div>
+  {/if}
+
+  {#if monthTip}
+    <DayPopover
+      title={monthTip.title}
+      totalMs={monthTip.totalMs}
+      tasks={monthTip.tasks}
+      unit="mois"
+      limit={MONTH_TASK_LIMIT}
+      x={monthTip.x}
+      y={monthTip.y}
+      below={true}
+      containerWidth={container?.clientWidth ?? 0}
+    />
   {/if}
 </div>
 
@@ -218,6 +274,25 @@
     border-radius: var(--radius);
     border: 1px solid var(--line);
     background: var(--surface);
+  }
+
+  /* Heatmap à sa largeur, le récap par mois prend le reste (dessous si la fenêtre est trop étroite) */
+  .card.split {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 18px;
+  }
+
+  .split .heat {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .by-month {
+    flex: 1 1 200px;
+    min-width: 0;
+    padding-left: 16px;
+    border-left: 1px solid var(--line);
   }
 
   .hint {
