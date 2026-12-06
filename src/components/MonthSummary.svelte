@@ -12,7 +12,8 @@
 
 <script lang="ts">
   // Récapitulatif par mois, à côté de la heatmap : une ligne par mois de la période,
-  // avec son total et une barre. Survoler un mois montre le temps de ses tâches.
+  // avec son total et une barre (sans barre en mode compact, quand la place manque).
+  // Survoler un mois montre le temps de ses tâches.
   // Un mois coupé par le début de la période ne compte que ses jours affichés.
   import { untrack } from 'svelte';
   import { api } from '../lib/api';
@@ -25,6 +26,7 @@
     today,
     from,
     to,
+    compact = false,
     onhover,
   }: {
     /** Temps d'étude par jour ("2026-11-06" → ms), comme la heatmap. */
@@ -33,6 +35,8 @@
     /** Premier et dernier jour de la période, inclus. */
     from: string;
     to: string;
+    /** Seulement le mois et ses heures, sur des lignes plus serrées. */
+    compact?: boolean;
     onhover: (month: MonthHover | null) => void;
   } = $props();
 
@@ -109,7 +113,7 @@
   }
 </script>
 
-<section class="months" aria-label="Heures par mois">
+<section class="months" class:compact aria-label="Heures par mois">
   <h3>Par mois</h3>
   {#each months as month, index (month.key)}
     {@const ms = totals[index]}
@@ -123,9 +127,11 @@
       onblur={hide}
     >
       <span class="name">{month.name}</span>
-      <span class="track">
-        <span class="fill" style:width="{(ms / max) * 100}%"></span>
-      </span>
+      {#if !compact}
+        <span class="track">
+          <span class="fill" style:width="{(ms / max) * 100}%"></span>
+        </span>
+      {/if}
       <span class="time" class:none={ms < MIN_MS}>{ms >= MIN_MS ? formatHm(ms) : '—'}</span>
     </button>
   {/each}
@@ -201,5 +207,34 @@
 
   .time.none {
     color: var(--muted);
+  }
+
+  /* Compact (6 mois) : jusqu'à 7 lignes dans la hauteur de la heatmap, aussi étroit
+     que possible. Le fond de survol déborde un peu : le texte reste aligné sur le titre. */
+  .compact {
+    gap: 1px;
+  }
+
+  .compact h3 {
+    padding: 0;
+  }
+
+  .compact .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    height: 16px;
+    padding: 0 4px;
+    margin: 0 -4px;
+    border-radius: 4px;
+  }
+
+  .compact .name {
+    font-family: inherit;
+  }
+
+  .compact .time {
+    font-size: 11px;
   }
 </style>

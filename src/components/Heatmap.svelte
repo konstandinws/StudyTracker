@@ -81,8 +81,9 @@
       const month = date.getMonth();
       if (month === lastMonth) continue;
       lastMonth = month;
-      // pas d'étiquette coupée sur la première colonne, ni deux étiquettes collées
-      if ((week > 0 || date.getDate() <= 7) && week - lastColumn >= 3) {
+      // pas d'étiquette coupée sur la première colonne, ni sur la dernière (elle dépasserait
+      // à droite de la grille et la ferait défiler), ni deux étiquettes collées
+      if ((week > 0 || date.getDate() <= 7) && week < weeks - 1 && week - lastColumn >= 3) {
         labels.push({ column: week + 1, text: MONTHS[month] });
         lastColumn = week;
       }

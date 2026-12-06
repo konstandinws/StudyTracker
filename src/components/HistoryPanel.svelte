@@ -47,8 +47,10 @@
   const totalMs = $derived([...values.values()].reduce((sum, ms) => sum + ms, 0));
   const studiedDays = $derived([...values.values()].filter((ms) => ms >= 60_000).length);
 
-  /** Sur 3 mois, la heatmap laisse de la place à droite : on y met le récap par mois. */
-  const showMonths = $derived(period.kind === 'months' && period.months === 3);
+  /** Sur 3 et 6 mois, la heatmap laisse de la place à droite : on y met le récap par mois
+   *  (sur 6 mois, il reste peu de place : seulement les mois et leurs heures). */
+  const showMonths = $derived(period.kind === 'months' && period.months !== 12);
+  const compactMonths = $derived(period.kind === 'months' && period.months === 6);
 
   /** Résumé du mois survolé, placé dans `container`. */
   let monthTip = $state<{
@@ -68,9 +70,11 @@
     const rect = month.row.getBoundingClientRect();
     const room = rect.left - box.left;
     const summary = { title: month.title, totalMs: month.totalMs, tasks: month.tasks };
-    // À gauche de la ligne, par-dessus la heatmap ; sous la ligne s'il n'y a pas la place.
+    // À gauche de la ligne, par-dessus la heatmap (calé sur le bord gauche s'il manque
+    // quelques pixels : il mord alors sur la marge de la ligne, pas sur son texte) ;
+    // sous la ligne s'il n'y a vraiment pas la place.
     monthTip =
-      room >= POPOVER_WIDTH + 12
+      room >= POPOVER_WIDTH - 4
         ? { ...summary, x: room - 12 - POPOVER_WIDTH / 2, y: rect.top - box.top - 4 }
         : { ...summary, x: room + rect.width / 2, y: rect.bottom - box.top + 6 };
   }
@@ -137,13 +141,20 @@
     </div>
   </div>
 
-  <div class="card" class:split={showMonths}>
+  <div class="card" class:split={showMonths} class:compact={compactMonths}>
     <div class="heat">
       <Heatmap {values} {today} from={bounds.from} to={bounds.to} onselect={openDay} onscroll={close} />
     </div>
     {#if showMonths}
       <div class="by-month">
-        <MonthSummary {values} {today} from={bounds.from} to={bounds.to} onhover={hoverMonth} />
+        <MonthSummary
+          {values}
+          {today}
+          from={bounds.from}
+          to={bounds.to}
+          compact={compactMonths}
+          onhover={hoverMonth}
+        />
       </div>
     {/if}
   </div>
@@ -276,11 +287,10 @@
     background: var(--surface);
   }
 
-  /* Heatmap à sa largeur, le récap par mois prend le reste (dessous si la fenêtre est trop étroite) */
+  /* Heatmap à sa largeur, le récap par mois prend le reste */
   .card.split {
     display: flex;
-    flex-wrap: wrap;
-    gap: 12px 18px;
+    gap: 18px;
   }
 
   .split .heat {
@@ -289,10 +299,28 @@
   }
 
   .by-month {
-    flex: 1 1 200px;
+    flex: 1 1 0;
     min-width: 0;
     padding-left: 16px;
     border-left: 1px solid var(--line);
+  }
+
+  /* 6 mois : le récap garde la largeur de son texte, collé à droite. Espacements serrés
+     pour tenir à côté d'une heatmap de 28 semaines. S'il manque encore quelques pixels
+     (mois à plus de 100 h), c'est le récap qui cède et mord sur la marge de la carte :
+     la heatmap ne défile jamais. */
+  .card.split.compact {
+    gap: 6px;
+    justify-content: space-between;
+  }
+
+  .compact .heat {
+    flex: none;
+  }
+
+  .compact .by-month {
+    flex: 0 1 auto;
+    padding-left: 6px;
   }
 
   .hint {
