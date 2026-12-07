@@ -25,6 +25,15 @@ npm run check              # vérification TypeScript / Svelte
 npm run tauri build        # → target/release/bundle/
 ```
 
+## Publier une mise à jour
+
+```bash
+npm version patch          # nouvelle version + tag
+git push --follow-tags     # GitHub Actions build et publie ; l'app installée propose la mise à jour
+```
+
+Détails (clé de signature, secrets) : [`docs/RELEASES.md`](./docs/RELEASES.md).
+
 ## Organisation
 
 ```

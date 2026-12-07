@@ -1,12 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { tracker } from './lib/tracker.svelte';
+  import { updater } from './lib/updater.svelte';
   import FullView from './components/FullView.svelte';
   import MiniView from './components/MiniView.svelte';
   import MusicHost from './components/MusicHost.svelte';
 
   onMount(() => {
     tracker.init();
+    updater.init();
   });
 
   // Pose le thème sur <html> et le retient pour le prochain démarrage.

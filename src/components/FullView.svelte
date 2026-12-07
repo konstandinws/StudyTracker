@@ -7,6 +7,7 @@
   import ProjectDialog from './ProjectDialog.svelte';
   import ProjectsPanel from './ProjectsPanel.svelte';
   import TimerPanel from './TimerPanel.svelte';
+  import UpdateBanner from './UpdateBanner.svelte';
 </script>
 
 <main class="full">
@@ -60,6 +61,8 @@
       </button>
     </div>
   </header>
+
+  <UpdateBanner />
 
   {#if tracker.view === 'timer'}
     <TimerPanel />

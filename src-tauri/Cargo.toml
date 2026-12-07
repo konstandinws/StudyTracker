@@ -20,3 +20,7 @@ serde_json = "1"
 study-core = { path = "../crates/study-core" }
 # Recherche YouTube. TLS de Windows (rien à compiler en C).
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "gzip"] }
+
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+# Mises à jour automatiques (docs/RELEASES.md). TLS de Windows, comme reqwest plus haut.
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
